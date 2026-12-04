@@ -68,7 +68,71 @@ object AppLog {
         header(app)
         installCrashHandler()
         registerLifecycle(app)
+        logPreviousExits(app)
+        startMemoryProbe()
         startLogcat()
+    }
+
+    /**
+     * Раз в минуту пишет в журнал расход памяти (тег `Mem`): куча Java, нативная куча и RSS процесса. Если приложение убивает система
+     * за память, по этим строкам видно, растёт ли она при долгом прослушивании и что именно (Java, нативная часть или графика).
+     */
+    private fun startMemoryProbe() {
+        thread(name = "AppLog-mem", isDaemon = true) {
+            try {
+                while (true) {
+                    runCatching {
+                        val rt = Runtime.getRuntime()
+                        val heap = (rt.totalMemory() - rt.freeMemory()) / 1_048_576
+                        val native = android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576
+                        val st = File("/proc/self/status").readLines()
+                        fun kb(name: String) = st.firstOrNull { it.startsWith(name) }?.filter { it.isDigit() }?.toLongOrNull()?.div(1024)
+                        i("Mem", "heap=$heap МБ, native=$native МБ, rss=${kb("VmRSS")} МБ, anon=${kb("RssAnon")} МБ, файлы=${kb("RssFile")} МБ")
+                    }
+                    Thread.sleep(60_000)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    /**
+     * Почему закончились прошлые запуски процесса (Android 11+). Аварии без исключения Java — убийство процесса системой за память
+     * (Android 17 так делает с приложениями, которые «раздулись»), падение в нативном коде, зависание (ANR) — в обычный журнал не попадают,
+     * зато система помнит их причину. Пишем её в начало журнала: так видно, что именно случилось при прошлом запуске.
+     */
+    private fun logPreviousExits(app: Application) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        thread(name = "AppLog-exits", isDaemon = true) {
+            runCatching {
+                val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val list = am.getHistoricalProcessExitReasons(app.packageName, 0, 6)
+                for (e in list) {
+                    val reason = when (e.reason) {
+                        android.app.ApplicationExitInfo.REASON_ANR -> "ANR (приложение зависло)"
+                        android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH (исключение Java)"
+                        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE (падение нативного кода)"
+                        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY (системе не хватило памяти)"
+                        android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE (слишком много ресурсов)"
+                        android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+                        android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED (убит сигналом)"
+                        android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED (закрыт пользователем)"
+                        android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+                        android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+                        android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+                        android.app.ApplicationExitInfo.REASON_FREEZER -> "FREEZER (заморожен системой)"
+                        android.app.ApplicationExitInfo.REASON_OTHER -> "OTHER"
+                        else -> "код ${e.reason}"
+                    }
+                    val at = synchronized(fmt) { fmt.format(Date(e.timestamp)) }
+                    i(
+                        "ExitInfo",
+                        "прошлый запуск (pid ${e.pid}) закончился $at: $reason; статус=${e.status}; важность=${e.importance}; " +
+                            "память pss=${e.pss / 1024} МБ, rss=${e.rss / 1024} МБ; описание=${e.description ?: "-"}",
+                    )
+                }
+            }.onFailure { w("ExitInfo", "не удалось прочитать причины закрытия: ${it.message}") }
+        }
     }
 
     private fun header(app: Application) {
@@ -198,13 +262,18 @@ object AppLog {
         })
     }
 
+    private val noiseTags = listOf("VSPA", "ReflectedParamUpdater", "InsetsController", "ImeTracker", "WindowOnBackDispatcher")
+
+    private fun isNoise(line: String): Boolean = noiseTags.any { line.contains(" $it ") || line.contains(" $it:") }
+
     /** Всё, что процесс пишет в logcat (на своём PID видно без особых прав), дописываем в тот же файл. */
     private fun startLogcat() {
         thread(name = "AppLog-logcat", isDaemon = true) {
             var p: java.lang.Process? = null
             try {
                 p = Runtime.getRuntime().exec(arrayOf("logcat", "-v", "threadtime", "--pid=${Process.myPid()}"))
-                p.inputStream.bufferedReader().useLines { lines -> lines.forEach { raw(it) } }
+                // Шумные системные теги (тысячи строк в секунду на некоторых прошивках) вытесняли из журнала всё полезное.
+                p.inputStream.bufferedReader().useLines { lines -> lines.forEach { if (!isNoise(it)) raw(it) } }
             } catch (t: Throwable) {
                 w("AppLog", "logcat недоступен: ${t.message}")
             } finally {

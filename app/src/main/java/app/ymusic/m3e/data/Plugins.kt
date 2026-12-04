@@ -22,7 +22,7 @@ import java.util.zip.ZipFile
  * манифест и скрипты прямо из архива, ничего не распаковывая.
  *
  * Плагин состоит только из Lua-кода: contributes.lua = { "main": "main.lua" }. Скрипт запускается в песочнице LuaJ
- * (см. LuaPlugins.kt и PLUGINS_LUA.md): плеер, уведомления, хранилище, сеть, тема, волна — через API приложения.
+ * (см. LuaPlugins.kt): плеер, уведомления, хранилище, сеть, тема, волна — через API приложения.
  * Старый «декларативный» вид плагинов (только цвет/станции в manifest.json, без кода) убран: то же самое делается
  * Lua-скриптом (theme.set_accent, wave.add_station).
  */
@@ -116,6 +116,11 @@ data class PluginManifest(
      * появляется выключатель «Отключить песочницу» — после предупреждения. Само по себе поле ничего не включает.
      */
     val unsafeJava: Boolean = false,
+    /**
+     * Серверы, с которых плагин может отдавать звук (contributes.streams.hosts). Нужны Lua-API `streams`: ссылка на аудио с любого другого
+     * сервера отвергается приложением. Пользователь видит этот список в окне установки. Пусто — плагин звук не подменяет.
+     */
+    val streamHosts: List<String> = emptyList(),
 )
 
 /** Хук плагина: [id] — имя, которое плагин придумал сам, [title] и [summary] — его подписи в настройках и окне установки. */
@@ -191,7 +196,7 @@ private class ParsedPackage(val manifest: PluginManifest, val iconBytes: ByteArr
 
 object PluginSystem {
     /** Версия API плагинов, которую понимает это приложение. */
-    const val API_VERSION = 2
+    const val API_VERSION = 3
 
     /** Расширение файла плагина. */
     const val EXTENSION = "exm"
@@ -206,12 +211,14 @@ object PluginSystem {
     private const val MAX_LUA_BYTES = 512 * 1024
     private const val MAX_SETTINGS = 30
     private const val MAX_HOOKS = 8
+    private const val MAX_STREAM_HOSTS = 8
     private const val MAX_ICON_SIDE = 1024
 
     private val ID_RE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
     private val SETTING_KEY_RE = Regex("^[a-z][a-z0-9_]{0,31}$")
     private val COLOR_RE = Regex("^#[0-9A-Fa-f]{6}$")
     private val OPTION_VALUE_RE = Regex("^[A-Za-z0-9_.-]{1,32}$")
+    private val STREAM_HOST_RE = Regex("^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}$")
 
     private var prefs: SharedPreferences? = null
     private var dir: File? = null
@@ -764,6 +771,22 @@ object PluginSystem {
                 settings.addAll(0, hs)
             }
 
+            // ---- Подмена звука (contributes.streams): серверы, с которых плагин вправе отдавать аудио ----
+            // Плагин объявляет их заранее, а приложение показывает список в окне установки и отвергает любые другие ссылки.
+            val streamHosts = ArrayList<String>()
+            if (contributes.has("streams")) {
+                val so = contributes.optJSONObject("streams") ?: throw PluginException("streams: нужен объект {\"hosts\": [...]}")
+                val ha = so.optJSONArray("hosts") ?: throw PluginException("streams: нужен массив hosts")
+                if (ha.length() < 1 || ha.length() > MAX_STREAM_HOSTS) throw PluginException("streams: hosts — от 1 до $MAX_STREAM_HOSTS серверов")
+                for (i in 0 until ha.length()) {
+                    val h = ha.optString(i).trim().lowercase()
+                    if (!STREAM_HOST_RE.matches(h) || h.endsWith(".local") || h.endsWith(".localhost") || h.endsWith(".internal")) {
+                        throw PluginException("streams: сервер №${i + 1} — нужно имя вида example.com (без схемы, порта и адресов)")
+                    }
+                    if (h !in streamHosts) streamHosts += h
+                }
+            }
+
             // ---- Свой пункт в главных настройках (contributes.settings_entry) ----
             var menuEntry: PluginMenuEntry? = null
             if (contributes.has("settings_entry")) {
@@ -783,6 +806,7 @@ object PluginSystem {
                     id = id, name = name, version = version, author = author, description = description, api = api,
                     icon = iconName, fileCount = count, unpackedBytes = unpacked,
                     lua = luaMain, settings = settings, menuEntry = menuEntry, hooks = hooks, unsafeJava = unsafeJava,
+                    streamHosts = streamHosts,
                 ),
                 iconBytes,
             )

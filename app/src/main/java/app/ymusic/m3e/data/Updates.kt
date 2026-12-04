@@ -1,7 +1,12 @@
 package app.ymusic.m3e.data
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -71,7 +76,16 @@ data class UpdateInfo(
     val notes: String,
     val pageUrl: String,
     val apkUrl: String?,
+    val apkSize: Long = 0,
 )
+
+/** Состояние скачивания APK внутри приложения. */
+sealed interface DownloadState {
+    data object Idle : DownloadState
+    data class Downloading(val tag: String, val progress: Float) : DownloadState // progress < 0 — размер неизвестен
+    data class Ready(val tag: String, val file: File) : DownloadState
+    data class Failed(val tag: String, val message: String) : DownloadState
+}
 
 sealed interface UpdateResult {
     data class Available(val info: UpdateInfo) : UpdateResult
@@ -118,7 +132,22 @@ object Updates {
     var dialog by mutableStateOf<UpdateResult?>(null)
         private set
 
+    private var appCtx: Context? = null
+    private val dlHttp = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
+
+    /** Состояние скачивания обновления. */
+    var download by mutableStateOf<DownloadState>(DownloadState.Idle)
+        private set
+
+    private fun apkDir(): File? = appCtx?.cacheDir?.let { File(it, "updates").apply { mkdirs() } }
+
     fun init(context: Context) {
+        appCtx = context.applicationContext
+        // Чистим старые/недокачанные файлы. Уже установленную версию или старее — удаляем.
+        apkDir()?.listFiles()?.forEach { f ->
+            val v = AppVersion.parse(f.name.removePrefix("ExMusic-").removeSuffix(".apk"))
+            if (!f.name.endsWith(".apk") || v == null || v <= current) f.delete()
+        }
         val p = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         prefs = p
         channel = p.getString("channel", null)
@@ -158,6 +187,7 @@ object Updates {
             AppLog.i(TAG, "Проверка обновлений (${channel.title}, ручная=$manual): $result")
             withContext(Dispatchers.Main) {
                 checking = false
+                if (result is UpdateResult.Available) restoreReady(result.info)
                 if (manual) {
                     banner = null
                     dialog = result
@@ -165,6 +195,101 @@ object Updates {
                     banner = result.info
                 }
             }
+        }
+    }
+
+    /** Если APK этой версии уже скачан раньше — сразу показываем «Установить». */
+    private fun restoreReady(info: UpdateInfo) {
+        if (download is DownloadState.Downloading) return
+        val f = apkFile(info)
+        if (f != null && f.isFile && f.length() > 0) download = DownloadState.Ready(info.version.tag, f)
+    }
+
+    private fun apkFile(info: UpdateInfo): File? = apkDir()?.let { File(it, "ExMusic-${info.version.tag}.apk") }
+
+    /** Скачивает только .apk-ассет релиза с github.com/$REPO. Исходники и прочее не качаются. */
+    fun startDownload(info: UpdateInfo) {
+        if (download is DownloadState.Downloading) return
+        val tag = info.version.tag
+        val url = info.apkUrl
+        val dest = apkFile(info)
+        if (url == null || dest == null || !url.lowercase().startsWith("https://github.com/${REPO.lowercase()}/releases/download/") ||
+            !url.substringBefore('?').endsWith(".apk", ignoreCase = true)
+        ) {
+            download = DownloadState.Failed(tag, "В релизе нет APK-файла")
+            return
+        }
+        download = DownloadState.Downloading(tag, -1f)
+        scope.launch {
+            val part = File(dest.parentFile, dest.name + ".part")
+            val result = runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", "ExMusic/${current.tag}").build()
+                dlHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Сервер вернул ${resp.code}")
+                    if (!resp.request.url.isHttps) error("Небезопасная ссылка")
+                    val body = resp.body ?: error("Пустой ответ")
+                    val total = body.contentLength().takeIf { it > 0 } ?: info.apkSize
+                    var done = 0L
+                    var lastPct = -1
+                    body.byteStream().use { input ->
+                        part.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val pct = if (total > 0) (done * 100 / total).toInt() else -1
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    withContext(Dispatchers.Main) {
+                                        download = DownloadState.Downloading(tag, if (pct < 0) -1f else pct / 100f)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (total > 0 && done != total) error("Файл скачан не полностью")
+                }
+                // APK — это zip: проверяем сигнатуру PK, чтобы не подсунуть html-страницу ошибки.
+                val magic = part.inputStream().use { ByteArray(2).also { b -> it.read(b) } }
+                if (magic[0] != 'P'.code.toByte() || magic[1] != 'K'.code.toByte()) error("Скачанный файл не похож на APK")
+                dest.delete()
+                if (!part.renameTo(dest)) error("Не удалось сохранить файл")
+            }
+            withContext(Dispatchers.Main) {
+                download = result.fold(
+                    onSuccess = { DownloadState.Ready(tag, dest) },
+                    onFailure = {
+                        part.delete()
+                        AppLog.i(TAG, "Ошибка скачивания обновления: $it")
+                        DownloadState.Failed(tag, it.message ?: it.javaClass.simpleName)
+                    },
+                )
+            }
+        }
+    }
+
+    /** Запускает системный установщик. Если нет права на установку — открывает его настройку. */
+    fun install(context: Context) {
+        val ready = download as? DownloadState.Ready ?: return
+        if (!ready.file.isFile) { download = DownloadState.Idle; return }
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", ready.file)
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 
@@ -204,11 +329,13 @@ object Updates {
             if (channel == UpdateChannel.Stable && v.channel != UpdateChannel.Stable) continue
             if (best != null && v <= best.version) continue
             var apk: String? = null
+            var apkSize = 0L
             r.optJSONArray("assets")?.let { assets ->
                 for (j in 0 until assets.length()) {
                     val a = assets.optJSONObject(j) ?: continue
                     if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
                         apk = a.optString("browser_download_url").takeIf { it.isNotBlank() }
+                        apkSize = a.optLong("size")
                         break
                     }
                 }
@@ -219,6 +346,7 @@ object Updates {
                 notes = r.optString("body").trim(),
                 pageUrl = r.optString("html_url").ifBlank { RELEASES_PAGE },
                 apkUrl = apk,
+                apkSize = apkSize,
             )
         }
         return if (best != null && best.version > current) UpdateResult.Available(best) else UpdateResult.UpToDate

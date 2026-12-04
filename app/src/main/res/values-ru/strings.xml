@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_anc_toggle">Шумоподавление</string>
+    <string name="action_device_switch">Переключить устройства</string>
+    <string name="action_game_mode">Игровой режим</string>
+    <string name="action_next_track">Следующая композиция</string>
+    <string name="action_none">Нет действия</string>
+    <string name="action_play_pause">Воспроизведение / Пауза</string>
+    <string name="action_prev_track">Предыдущая композиция</string>
+    <string name="action_voice_assistant">Голосовой помощник</string>
+    <string name="action_volume_down">Уменьшение громкости</string>
+    <string name="action_volume_up">Увеличение громкости</string>
+    <string name="anc_level_comfort">Комфорт</string>
+    <string name="anc_level_dynamic">Динамический</string>
+    <string name="anc_level_general">Обычный</string>
+    <string name="anc_level_ultra">Ультра</string>
+    <string name="anc_noise_reduction">Шумоподавление</string>
+    <string name="anc_off">Выкл.</string>
+    <string name="anc_transparency">Прозрачность</string>
+    <string name="battery_case">Кейс</string>
+    <string name="battery_left">Левый</string>
+    <string name="battery_right">Правый</string>
+    <string name="eq_deep_bass">Глубокие басы</string>
+    <string name="eq_original_sound">Оригинальный звук</string>
+    <string name="eq_pure_bass">Чистые басы</string>
+    <string name="eq_serenade">Серенада</string>
+    <string name="gesture_double_tap">Двойное касание</string>
+    <string name="gesture_long_press">Касание и удержание</string>
+    <string name="gesture_triple_tap">Тройное касание</string>
+    <string name="touch_side_left">Левый</string>
+    <string name="touch_side_right">Правый</string>
+</resources>

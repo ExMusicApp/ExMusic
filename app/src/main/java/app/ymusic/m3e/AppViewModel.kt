@@ -37,6 +37,7 @@ import app.ymusic.m3e.data.LocalLibrary
 import app.ymusic.m3e.data.LocalModeSettings
 import app.ymusic.m3e.data.LuaBridge
 import app.ymusic.m3e.data.LuaPlugins
+import app.ymusic.m3e.data.PluginStreams
 import app.ymusic.m3e.data.LOCAL_ARTIST_PREFIX
 import app.ymusic.m3e.data.PlaybackStore
 import app.ymusic.m3e.data.SessionKind
@@ -1432,6 +1433,7 @@ class AppViewModel : ViewModel() {
             override fun currentTrack(): Track? = _state.value.nowPlaying
             override fun search(query: String) { requestSearch(query) }
             override fun startWave(station: String, label: String) { this@AppViewModel.startWave(listOf(station), label) }
+            override fun playTracks(tracks: List<Track>, start: Int) { play(tracks, start, source = "plugin") }
             override fun viewModel(): Any = this@AppViewModel
         })
         viewModelScope.launch {
@@ -2089,7 +2091,12 @@ class AppViewModel : ViewModel() {
         val artists = runCatching { api.searchArtists(query) }.getOrDefault(emptyList())
         val albums = runCatching { api.searchAlbums(query) }.getOrDefault(emptyList())
         val podcasts = runCatching { api.searchPodcasts(query) }.getOrDefault(emptyList())
-        return SearchBundle(api.search(query), artists, albums, podcasts)
+        val stock = api.search(query)
+        // Треки из каталогов плагинов (Lua-API streams): те, которых сервис не нашёл или скрыл, идут первыми.
+        val fromPlugins = if (_state.value.account?.provider == Provider.YANDEX) {
+            PluginStreams.search(query, 10).filter { x -> stock.none { it.id == x.id } }
+        } else emptyList()
+        return SearchBundle(fromPlugins + stock, artists, albums, podcasts)
     }
 
     private fun applySearch(query: String, b: SearchBundle) {
@@ -3025,6 +3032,8 @@ class AppViewModel : ViewModel() {
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(t.title).setArtist(t.artists)
+                    // Длительность из данных трека: если плеер её ещё не узнал, шторка и экран блокировки (OriginOS и др.) не покажут «--:--».
+                    .apply { if (t.durationMs > 0) setDurationMs(t.durationMs) }
                     .setArtworkUri(t.cover()?.let(Uri::parse))
                     // albumId нужен лайку из шторки уведомлений (ключ трека вида id:albumId).
                     .setExtras(Bundle().apply {
@@ -3412,7 +3421,8 @@ class AppViewModel : ViewModel() {
     /** Без Плюса: треки и подкасты Яндекса (не файлы с устройства) играют только первые 30 секунд. */
     private fun noPlusLimited(t: Track?): Boolean {
         val a = _state.value.account
-        return a != null && a.provider == Provider.YANDEX && !a.hasPlus && t != null && !t.isLocal
+        // Звук от плагина (Lua-API streams) — целый файл, а не проба сервиса: его не обрезаем.
+        return a != null && a.provider == Provider.YANDEX && !a.hasPlus && t != null && !t.isLocal && !PluginStreams.isOverridden(t.id)
     }
 
     /** Достигнут предел в 30 секунд: переходим к следующему треку, а если он последний — останавливаемся в начале. */

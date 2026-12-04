@@ -11,6 +11,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import app.ymusic.m3e.data.LyricsSourceOptions
+import app.ymusic.m3e.data.DownloadState
 import app.ymusic.m3e.data.UpdateChannel
 import app.ymusic.m3e.data.UpdateInfo
 import app.ymusic.m3e.data.UpdateResult
@@ -3207,6 +3208,12 @@ fun AppRoot(vm: AppViewModel) {
         tabHistory.removeAll { it !in tabs }
         if (tab !in tabs) tab = tabs.first()
     }
+    // Новость о «Распаковке 2026»: один раз и только в аккаунте Яндекса; кнопка ведёт на главную и открывает итоги.
+    if (state.loggedIn && state.provider == app.ymusic.m3e.data.Provider.YANDEX && Tab.Home in tabs) {
+        UnboxingNews(onOpen = { UnboxingNav.open = true })
+    }
+    // «Распаковка» — отдельное окно на весь экран поверх дока, мини-плеера и остального интерфейса.
+    if (UnboxingNav.open) UnboxingDialog(vm) { UnboxingNav.open = false }
     // Поиск как отдельная страница поверх — нужна, только если вкладку «Поиск» убрали из панели.
     var searchOverlay by rememberSaveable { mutableStateOf(false) }
     val searchTracker = remember { ScrollTracker() }
@@ -5216,7 +5223,7 @@ private fun HomeMain(vm: AppViewModel, onOpen: (HomePage) -> Unit) {
 
     val wideHome = LocalWide.current
     // Планшет: слева «Моя волна», поиск и плитки, справа плейлисты, история и «Любимое».
-    val homeLeftBlocks = setOf(HomeBlock.Wave, HomeBlock.SearchTile, HomeBlock.Recognize,
+    val homeLeftBlocks = setOf(HomeBlock.Wave, HomeBlock.Unboxing, HomeBlock.SearchTile, HomeBlock.Recognize,
         HomeBlock.Chart, HomeBlock.New, HomeBlock.HistoryTracks, HomeBlock.Podcasts)
     // VK: подборки «Для вас» подгружаются при открытии главной.
     LaunchedEffect(state.loggedIn, state.provider) { if (state.loggedIn) vm.loadShelves() }
@@ -5244,6 +5251,15 @@ private fun HomeMain(vm: AppViewModel, onOpen: (HomePage) -> Unit) {
                             onStart = onWaveStart,
                             onShake = onWaveShake,
                             onSettings = onWaveSettings,
+                        )
+                    }
+                }
+                // «Распаковка 2026»: итоги года открываются нативным экраном (Unboxing.kt); есть только у Яндекс Музыки.
+                HomeBlock.Unboxing -> if (state.account?.provider == app.ymusic.m3e.data.Provider.YANDEX) item(key = "unboxing") {
+                    LayoutBlockBox(LScreen.HOME, blk) {
+                        UnboxingTile(
+                            onClick = { UnboxingNav.open = true },
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
                         )
                     }
                 }
@@ -5314,6 +5330,7 @@ private fun HomeMain(vm: AppViewModel, onOpen: (HomePage) -> Unit) {
                             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
                         ) { showRecognize = true }
                     }
+                    HeadphonesHomeTile(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp))
                 }
                 // Четыре плитки — отдельные блоки: каждую можно убрать по одной. Две подряд идущие видимые плитки одной пары
                 // («Чарт» и «Новинки», «История треков» и «Подкасты») стоят рядом, одинокая плитка занимает всю ширину.
@@ -11458,12 +11475,12 @@ private fun PluginSettingsSheet(p: InstalledPlugin, entryId: String? = null, clo
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberTopScrollState()).navigationBarsPadding()
-                .padding(horizontal = 16.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PluginIcon(p.iconBytes, 48.dp)
-                Spacer(Modifier.width(16.dp))
+                PluginIcon(p.iconBytes, 40.dp)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (entryId != null) shown.firstOrNull()?.title ?: m.name else m.name,
@@ -11477,7 +11494,6 @@ private fun PluginSettingsSheet(p: InstalledPlugin, entryId: String? = null, clo
                     Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(4.dp))
             declared.forEach { st -> if (PluginSystem.isSettingVisible(p, st)) PluginSettingField(p, st) }
             shown.forEach { e ->
                 if (entryId == null) {
@@ -11959,7 +11975,8 @@ private fun PluginLuaDialog(d: app.ymusic.m3e.data.PluginDialog) {
 private fun PluginInstallSheet(pv: PluginPreview) {
     val m = pv.manifest
     val old = pv.installed
-    val sheetState = rememberModalBottomSheetState()
+    // skipPartiallyExpanded: шторка сразу открывается на всю нужную высоту, а не на половину экрана.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sheetScope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     // Включать ли хуки плагина: для нового плагина выключено, для обновления — как было у установленного.
@@ -11975,56 +11992,70 @@ private fun PluginInstallSheet(pv: PluginPreview) {
         }
     }
     ModalBottomSheet(onDismissRequest = { PluginSystem.dismissPending() }, sheetState = sheetState) {
+        // Компактная раскладка: всё важное помещается без прокрутки. verticalScroll остаётся только страховкой
+        // для плагинов с очень длинным списком хуков на маленьком экране.
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberTopScrollState()).navigationBarsPadding()
-                .padding(horizontal = 24.dp).padding(bottom = 16.dp),
+                .padding(horizontal = 20.dp).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PluginIcon(pv.iconBytes, 64.dp)
-                Spacer(Modifier.width(16.dp))
+                PluginIcon(pv.iconBytes, 48.dp)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.name, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(m.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull("v${m.version}", m.author.ifBlank { null }).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        listOfNotNull("v${m.version}", m.author.ifBlank { null }, "API ${m.api}", pluginSize(pv.fileBytes))
+                            .joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             if (m.description.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Text(m.description, style = MaterialTheme.typography.bodyMedium)
+                Text(m.description, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             if (m.hooks.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text("Хуки плагина", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                m.hooks.forEach { h ->
-                    Text("• ${h.title}", style = MaterialTheme.typography.bodyMedium)
-                    if (h.summary.isNotBlank()) {
+                // Хуки одним блоком: «название — описание» в одной строке вместо двух отдельных.
+                Column(
+                    Modifier.fillMaxWidth().clip(rounded(16)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text("Хуки плагина · ${m.hooks.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    m.hooks.forEach { h ->
                         Text(
-                            h.summary, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp),
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)) {
+                                    append("• ${h.title}")
+                                }
+                                if (h.summary.isNotBlank()) {
+                                    withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                        append(" — ${h.summary}")
+                                    }
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 if (m.unsafeJava) {
-                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Плагин может попросить отключить для него песочницу и выполнять Java-код. Это ОПАСНО: по умолчанию выключено, " +
+                        "ОПАСНО: плагин может попросить отключить песочницу и выполнять Java-код. По умолчанию выключено, " +
                             "включается только вручную в настройках плагина после предупреждения.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
                 // Вопрос при установке: по умолчанию хуки выключены; при обновлении стоит прежний выбор пользователя.
                 Row(
                     Modifier.fillMaxWidth().clip(rounded(16)).clickable { hooksOn = !hooksOn }
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 10.dp),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Включить хуки?", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Код хуков находится в самом плагине. Это можно поменять позже в настройках плагина",
+                            "Можно поменять позже в настройках плагина",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -12032,23 +12063,21 @@ private fun PluginInstallSheet(pv: PluginPreview) {
                     ExpressiveSwitch(checked = hooksOn, onCheckedChange = { hooksOn = it })
                 }
             }
-            Spacer(Modifier.height(12.dp))
             Text(
-                "id: ${m.id}\nAPI ${m.api} · файлов: ${m.fileCount} · ${pluginSize(pv.fileBytes)}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "id: ${m.id} · файлов: ${m.fileCount}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (old != null) {
-                Spacer(Modifier.height(8.dp))
                 Text(
                     if (old.version == m.version) "Этот плагин уже установлен (v${old.version}): он будет заменён."
                     else "Уже установлена версия v${old.version}: она будет заменена на v${m.version}.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { closeThen { PluginSystem.dismissPending() } }, modifier = Modifier.weight(1f).height(56.dp)) { Text("Отмена") }
-                Button(onClick = { closeThen { PluginSystem.confirmInstall(hooksOn) } }, modifier = Modifier.weight(1f).height(56.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { closeThen { PluginSystem.dismissPending() } }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Отмена") }
+                Button(onClick = { closeThen { PluginSystem.confirmInstall(hooksOn) } }, modifier = Modifier.weight(1f).height(48.dp)) {
                     Text(if (old == null) "Установить" else "Обновить")
                 }
             }
@@ -12477,17 +12506,22 @@ private fun PlayerSheet(vm: AppViewModel, sheet: PlayerSheetState) {
                     val nowT = sNow.nowPlaying
                     if (landscape && nowT != null) {
                         // Альбомная ориентация: маленькие кнопки (звук, ещё, повтор, текст, дизлайк, лайк) — наверху, без прокрутки.
-                        Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Box(Modifier.weight(1f).padding(start = 12.dp)) {
                             PlayerBottomRow(vm, nowT, lyricsOn = showLyrics, onLyrics = { showLyrics = !showLyrics }) { showOutput = true }
                         }
+                        // Режим наушников (шумоподавление / прозрачность / выкл) — и в альбомном виде; без ANC-наушников чип не показывается.
+                        HeadphonesPlayerChip(Modifier.padding(horizontal = 8.dp))
                     } else {
-                        Text(
-                            "Сейчас играет",
-                            modifier = Modifier.weight(1f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Сейчас играет",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            HeadphonesPlayerChip(Modifier.padding(start = 8.dp))
+                        }
                     }
                     // Недавно прослушанные: кнопка открывает шторку со списком (как в Яндекс Музыке).
                     var showHistory by remember { mutableStateOf(false) }
@@ -13583,7 +13617,7 @@ private fun PlayerBottomRow(vm: AppViewModel, t: Track, lyricsOn: Boolean, onLyr
     // Порядок, видимость и размер кнопок задаются в редакторе интерфейса (вкладка «Плеер»).
     val btnOrder = UiLayout.order(LScreen.PLAYER, PlayerBtn.entries)
     // Кнопки, которые не помещаются (растянули или увеличили), переносятся на следующую строку, а не наезжают на соседей.
-    WrapRow(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    WrapRow(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, fillMin = 0.dp) {
         btnOrder.forEach { btn ->
             if (UiLayout.isHidden(LScreen.PLAYER, btn)) return@forEach
             if ((btn == PlayerBtn.Dislike || btn == PlayerBtn.Like) && t.isLocal) return@forEach
@@ -14604,6 +14638,38 @@ private fun UpdatesPage(onBack: () -> Unit) {
     }
 }
 
+/** Кнопка обновления: Скачать → прогресс → Установить. Качает прямо в приложении. */
+@Composable
+private fun UpdateActionButton(info: UpdateInfo, onAfter: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val st = Updates.download
+    val mine = when (st) {
+        is DownloadState.Downloading -> st.tag == info.version.tag
+        is DownloadState.Ready -> st.tag == info.version.tag
+        is DownloadState.Failed -> st.tag == info.version.tag
+        else -> false
+    }
+    when {
+        mine && st is DownloadState.Downloading -> {
+            if (st.progress >= 0f) CircularProgressIndicator(progress = { st.progress }, modifier = Modifier.padding(8.dp).size(24.dp), strokeWidth = 2.dp)
+            else CircularProgressIndicator(Modifier.padding(8.dp).size(24.dp), strokeWidth = 2.dp)
+        }
+        mine && st is DownloadState.Ready -> Button(onClick = { Updates.install(ctx); onAfter() }) { Text("Установить") }
+        info.apkUrl == null -> TextButton(onClick = { openUrl(ctx, info.pageUrl); onAfter() }) { Text("Открыть релиз") }
+        else -> TextButton(onClick = { Updates.startDownload(info) }) {
+            Text(if (mine && st is DownloadState.Failed) "Повторить" else "Скачать")
+        }
+    }
+}
+
+/** Подпись под версией: прогресс % или ошибка. */
+private fun updateStatusText(info: UpdateInfo): String? = when (val st = Updates.download) {
+    is DownloadState.Downloading -> if (st.tag == info.version.tag) (if (st.progress >= 0f) "Скачивание… ${(st.progress * 100).toInt()}%" else "Скачивание…") else null
+    is DownloadState.Ready -> if (st.tag == info.version.tag) "Скачано, можно устанавливать" else null
+    is DownloadState.Failed -> if (st.tag == info.version.tag) "Не удалось скачать: ${st.message}" else null
+    else -> null
+}
+
 /** Алерт внизу экрана: найдено обновление при проверке на запуске. */
 @Composable
 private fun UpdateBanner() {
@@ -14631,15 +14697,12 @@ private fun UpdateBanner() {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Доступно обновление ${shown.version.tag}", style = MaterialTheme.typography.titleMedium)
-                        Text("Сейчас установлена ${Updates.current.tag}", style = MaterialTheme.typography.bodySmall)
+                        Text(updateStatusText(shown) ?: "Сейчас установлена ${Updates.current.tag}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { Updates.dismissBanner() }) { Text("Позже") }
-                    TextButton(onClick = {
-                        openUrl(ctx, shown.apkUrl ?: shown.pageUrl)
-                        Updates.dismissBanner()
-                    }) { Text("Скачать") }
+                    UpdateActionButton(shown, onAfter = { Updates.dismissBanner() })
                 }
             }
         }
@@ -14660,7 +14723,7 @@ private fun UpdateDialog() {
                 title = { Text("Доступно обновление") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Установлена: ${cur.tag}\nНовая: ${info.version.tag}")
+                        Text("Установлена: ${cur.tag}\nНовая: ${info.version.tag}" + (updateStatusText(info)?.let { "\n$it" } ?: ""))
                         if (info.notes.isNotBlank()) {
                             Spacer(Modifier.height(12.dp))
                             Text(
@@ -14672,10 +14735,7 @@ private fun UpdateDialog() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        openUrl(ctx, info.apkUrl ?: info.pageUrl)
-                        Updates.dismissDialog()
-                    }) { Text("Скачать") }
+                    UpdateActionButton(info, onAfter = { Updates.dismissDialog() })
                 },
                 dismissButton = { TextButton(onClick = { Updates.dismissDialog() }) { Text("Позже") } },
             )

@@ -74,8 +74,9 @@ class MusicRouter(
     override fun searchPodcasts(query: String): List<AlbumInfo> = cur.searchPodcasts(query)
     override fun podcastsLanding(): List<AlbumInfo> = cur.podcastsLanding()
 
-    override fun streamUrl(trackId: String): String = forTrack(trackId).streamUrl(trackId)
-    override fun downloadUrl(trackId: String): String = forTrack(trackId).downloadUrl(trackId)
+    // Плагины (Lua-API streams) могут подменить звук трека или добавить трек, которого у сервиса нет: решает PluginStreams.
+    override fun streamUrl(trackId: String): String = PluginStreams.stream(trackId) { forTrack(trackId).streamUrl(trackId) }
+    override fun downloadUrl(trackId: String): String = PluginStreams.stream(trackId) { forTrack(trackId).downloadUrl(trackId) }
     override fun downloadCustom(trackId: String, dest: File, onProgress: (Float) -> Unit, check: () -> Unit): String? =
         forTrack(trackId).downloadCustom(trackId, dest, onProgress, check)
 

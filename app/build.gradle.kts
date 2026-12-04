@@ -19,21 +19,25 @@ android {
         applicationId = "org.exmusic.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 130
-        versionName = "1.3.0B"
+        versionCode = 135
+        versionName = "1.3.5B"
+
+        // OAuth client_id приложения, зарегистрированного на https://oauth.yandex.ru
+        // Можно переопределить в local.properties: yandex.clientId=...
+        val clientId = (project.findProperty("yandex.clientId") as String?) ?: ""
+        buildConfigField("String", "YANDEX_CLIENT_ID", "\"$clientId\"")
     }
 
-    // Подпись релиза включается только если в local.properties заданы данные keystore.
-    // Без них assembleRelease соберёт неподписанный APK.
+    // Подпись release берётся из local.properties (storeFile, storePassword, keyAlias, keyPassword).
+    // Без этих ключей release собирается неподписанным, debug работает как обычно.
     val hasSigning = keystoreProps.getProperty("storePassword") != null &&
         keystoreProps.getProperty("keyAlias") != null &&
-        keystoreProps.getProperty("keyPassword") != null &&
-        rootProject.file(keystoreProps.getProperty("storeFile", "release.jks")).exists()
+        keystoreProps.getProperty("keyPassword") != null
 
     signingConfigs {
         if (hasSigning) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "release.jks"))
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "relkey.jks"))
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")

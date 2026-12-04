@@ -12,4 +12,34 @@
     <string name="widget_pause">Пауза</string>
     <string name="widget_open_player">Открыть плеер</string>
     <string name="tile_recognize_label">Распознать музыку</string>
+    <!-- headphones -->
+    <string name="action_anc_toggle">Noise cancellation</string>
+    <string name="action_device_switch">Switch devices</string>
+    <string name="action_game_mode">Game mode</string>
+    <string name="action_next_track">Next track</string>
+    <string name="action_none">None</string>
+    <string name="action_play_pause">Play / Pause</string>
+    <string name="action_prev_track">Previous track</string>
+    <string name="action_voice_assistant">Voice assistant</string>
+    <string name="action_volume_down">Volume down</string>
+    <string name="action_volume_up">Volume up</string>
+    <string name="anc_level_comfort">Comfort</string>
+    <string name="anc_level_dynamic">Dynamic</string>
+    <string name="anc_level_general">General</string>
+    <string name="anc_level_ultra">Ultra</string>
+    <string name="anc_noise_reduction">Noise cancellation</string>
+    <string name="anc_off">Off</string>
+    <string name="anc_transparency">Transparency</string>
+    <string name="battery_case">Case</string>
+    <string name="battery_left">Left</string>
+    <string name="battery_right">Right</string>
+    <string name="eq_deep_bass">Deep bass</string>
+    <string name="eq_original_sound">Original sound</string>
+    <string name="eq_pure_bass">Pure bass</string>
+    <string name="eq_serenade">Serenade</string>
+    <string name="gesture_double_tap">Double tap</string>
+    <string name="gesture_long_press">Touch &amp; hold</string>
+    <string name="gesture_triple_tap">Triple tap</string>
+    <string name="touch_side_left">Left</string>
+    <string name="touch_side_right">Right</string>
 </resources>

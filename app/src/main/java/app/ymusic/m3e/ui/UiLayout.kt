@@ -30,6 +30,7 @@ internal interface LayoutBlock {
 /** Блоки главного экрана. Порядок в enum — порядок по умолчанию. */
 internal enum class HomeBlock(override val title: String, override val hint: String) : LayoutBlock {
     Greeting("Приветствие", "Надпись «Доброе утро, ник» со значком; видна, если приветствие включено в настройках главного экрана"),
+    Unboxing("Распаковка 2026", "Кнопка с персональными итогами года из Яндекс Музыки; только для аккаунта Яндекса"),
     Wave("Моя волна", "Большой блок с кнопкой волны"),
     SearchTile("Плитка поиска", "Видна, если поиск на главной включён «плиткой»"),
     Playlists("Плейлисты", "Ряд карточек плейлистов"),
@@ -155,6 +156,7 @@ internal object UiLayout {
         migrateHomeTiles(p)
         migrateHomeMixes(p)
         migrateHomeGreeting(p)
+        migrateHomeUnboxing(p)
         load(p)
     }
 
@@ -205,6 +207,15 @@ internal object UiLayout {
         val names = raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
         if ("Greeting" in names) return
         p.edit().putString("order_${LScreen.HOME}", (listOf("Greeting") + names).joinToString(",")).apply()
+    }
+
+    /** Новый блок «Распаковка 2026» в уже сохранённом порядке главной ставим сразу под приветствием, а не в самый конец списка. */
+    private fun migrateHomeUnboxing(p: SharedPreferences) {
+        val raw = p.getString("order_${LScreen.HOME}", null) ?: return
+        val names = raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+        if ("Unboxing" in names) return
+        val i = names.indexOf("Greeting") + 1 // нет приветствия — индекс 0
+        p.edit().putString("order_${LScreen.HOME}", names.toMutableList().apply { add(i, "Unboxing") }.joinToString(",")).apply()
     }
 
     private fun load(p: SharedPreferences) {
@@ -409,7 +420,7 @@ internal object UiLayout {
             }
         }
         e.apply()
-        prefs?.let { migrateHomeTiles(it); migrateHomeGreeting(it); load(it) }
+        prefs?.let { migrateHomeTiles(it); migrateHomeGreeting(it); migrateHomeUnboxing(it); load(it) }
         o.optString("dock_tabs").takeIf { it.isNotBlank() }?.let { NavSettings.setTabsFromString(it) }
         UiStyle.importFrom(o)
         GlassSettings.importFrom(o)
@@ -448,7 +459,7 @@ internal fun blockIcon(b: Any): Int = when (b) {
     HomeBlock.SearchTile -> R.drawable.ms_search
     HomeBlock.Playlists, HomeBlock.Mixes, PlaylistsBlock.Playlists, ProfileBlock.Playlists -> R.drawable.ms_library_music
     HomeBlock.Recognize -> R.drawable.ms_mic
-    HomeBlock.Chart -> R.drawable.ms_leaderboard
+    HomeBlock.Chart, HomeBlock.Unboxing -> R.drawable.ms_leaderboard
     HomeBlock.New -> R.drawable.ms_new_releases
     HomeBlock.Podcasts -> R.drawable.ms_podcasts
     HomeBlock.HistoryTracks, HomeBlock.History -> R.drawable.ms_schedule

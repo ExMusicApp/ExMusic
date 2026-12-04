@@ -56,7 +56,7 @@ import java.util.concurrent.TimeUnit
  * Плагин .exm состоит из Lua-скриптов: в manifest.json → contributes.lua = { "main": "main.lua" }.
  * Скрипт запускается в песочнице LuaJ: нет io, os.execute, debug, load, dofile, coroutine, java-мостов; доступно только то,
  * что приложение даёт через API (player, ui, storage, http, timer, events, wave, theme, json, app). Никаких прав в манифесте
- * объявлять не нужно: все эти возможности доступны любому включённому плагину. Описание — в PLUGINS_LUA.md.
+ * объявлять не нужно: все эти возможности доступны любому включённому плагину.
  *
  * Весь Lua-код всех плагинов выполняется в ОДНОМ фоновом потоке («lua-plugins»), поэтому интерфейс не тормозит.
  * Каждый вызов в скрипт (запуск, событие, таймер) ограничен по времени: завис — плагин останавливается и выключается.
@@ -68,6 +68,9 @@ interface LuaBridge {
     fun currentTrack(): Track?
     fun search(query: String)
     fun startWave(station: String, label: String)
+
+    /** Запустить очередь из треков (streams.play): [start] — с какого начать (с 0). */
+    fun playTracks(tracks: List<Track>, start: Int) {}
 
     /** Сам AppViewModel: отдаётся скрипту только когда для плагина отключена песочница (app.viewmodel()). */
     fun viewModel(): Any? = null
@@ -204,6 +207,13 @@ private const val LX_MAX_STORAGE_VALUE = 64 * 1024
 private const val LX_MAX_STATIONS = 40
 private const val LX_MAX_HTTP_PER_MIN = 30
 private const val LX_MAX_HTTP_BODY = 1024L * 1024L
+/** Потолок для http.get(url, заголовки, { max_bytes = ... }): большие списки (каталоги) не помещаются в 1 МБ. */
+private const val LX_MAX_HTTP_BODY_BIG = 4L * 1024L * 1024L
+/** Потолок строки для util.lines и число строк в ответе. */
+private const val LX_MAX_LINES_INPUT = 4 * 1024 * 1024
+private const val LX_MAX_LINES = 60_000
+private const val LX_MAX_STREAM_URL = 300
+private const val LX_MAX_STREAM_PLAY = 200
 private const val LX_MAX_LOG_LINES = 200
 
 private const val LX_MAX_HEAP_GROWTH = 96L * 1024 * 1024
@@ -342,6 +352,7 @@ private fun lxWatchdogCheck() {
     luaExec = lxNewExec()
     luaRunning.clear()
     luaFailed.clear()
+    PluginStreams.removeAll() // остальные плагины перезапустятся и пришлют свои таблицы заново
     runCatching { old.shutdownNow() }
     val p = inst.plugin
     luaMain.post {
@@ -616,6 +627,31 @@ private fun lxCheckUrl(raw: String): HttpUrl {
     return url
 }
 
+/** id трека из Lua: строка из цифр или целое число (до 20 цифр). */
+private fun lxStreamId(v: LuaValue, what: String): String {
+    val s = when (v.type()) {
+        LuaValue.TSTRING -> v.tojstring()
+        LuaValue.TNUMBER -> {
+            val d = v.todouble()
+            if (d != Math.rint(d) || d < 0 || d >= 9.007199254740992E15) throw LuaError("$what: id трека должен быть строкой из цифр")
+            v.tolong().toString()
+        }
+        else -> throw LuaError("$what: id трека должен быть строкой из цифр")
+    }
+    if (s.isEmpty() || s.length > 20 || !s.all { it in '0'..'9' }) throw LuaError("$what: неверный id трека «${s.take(30)}»")
+    return s
+}
+
+/** Ссылка на аудио для streams: https, без логина, порта и якоря, сервер объявлен в manifest.json (contributes.streams.hosts). */
+private fun lxStreamUrl(raw: String, hosts: Set<String>, what: String): String {
+    if (raw.length > LX_MAX_STREAM_URL) throw LuaError("$what: ссылка длиннее $LX_MAX_STREAM_URL символов")
+    val u = raw.trim().toHttpUrlOrNull() ?: throw LuaError("$what: неверная ссылка")
+    if (!u.isHttps || u.port != 443 || u.username.isNotEmpty() || u.password.isNotEmpty() || u.fragment != null)
+        throw LuaError("$what: нужна ссылка https без логина, порта и якоря")
+    if (u.host !in hosts) throw LuaError("$what: сервер «${u.host}» не объявлен в manifest.json (contributes.streams.hosts)")
+    return u.toString()
+}
+
 // ---------- os.date / os.time ----------
 
 private fun lxPad2(n: Int) = if (n < 10) "0$n" else n.toString()
@@ -690,6 +726,7 @@ private class LuaInst(val plugin: InstalledPlugin) {
     private var logPerSec = 0
     private var lastWave = 0L
     private var lastSearch = 0L
+    private var lastStreamPlay = 0L
 
     private val handlers = HashMap<String, ArrayList<LuaValue>>()
 
@@ -792,6 +829,7 @@ private class LuaInst(val plugin: InstalledPlugin) {
         pageCallbacks.clear()
         renderPending.clear()
         dialogCbs.clear()
+        PluginStreams.remove(id)
         luaMain.post {
             PluginSystem.dropUi(plugin.id)
             plugin.luaAccent = null
@@ -1189,6 +1227,7 @@ private class LuaInst(val plugin: InstalledPlugin) {
         if ("net" in perms) installHttp()
         if ("wave" in perms) installWave()
         if ("theme" in perms) installTheme()
+        installStreams()
         installAppAndMisc()
         installTimersAndEvents()
         installRequire()
@@ -1267,6 +1306,27 @@ private class LuaInst(val plugin: InstalledPlugin) {
             val t = LuaTable()
             val parts = str(a, 1, "split").split(sep, limit = max)
             parts.forEachIndexed { i, x -> t.set(i + 1, lxStr(x)) }
+            t
+        }
+        // util.lines(строка [, максимум_строк]) — строка, разбитая по переводам строки (\r\n и \n), до 4 МБ и 60000 строк.
+        // Нужна для больших текстовых файлов: string.find/gmatch работают только с кусками до 16 КБ, а util.split — не больше 1000 частей.
+        u.fn("lines") { a ->
+            val src = a.checkjstring(1)
+            if (src.length > LX_MAX_LINES_INPUT) throw LuaError("util.lines: строка больше ${LX_MAX_LINES_INPUT / 1024 / 1024} МБ")
+            val max = a.optint(2, LX_MAX_LINES).coerceIn(1, LX_MAX_LINES)
+            val t = LuaTable()
+            var n = 0
+            var from = 0
+            val len = src.length
+            while (from <= len && n < max) {
+                var to = src.indexOf('\n', from)
+                val last = to < 0
+                if (last) to = len
+                val end = if (to > from && src[to - 1] == '\r') to - 1 else to
+                if (!(last && from == len)) { n++; t.set(n, lxStr(src.substring(from, end))) }
+                if (last) break
+                from = to + 1
+            }
             t
         }
         u.fn("clamp") { a ->
@@ -1373,6 +1433,8 @@ private class LuaInst(val plugin: InstalledPlugin) {
         g.set("storage", st)
     }
 
+    @Volatile private var lastOpenUrl = 0L
+
     private fun installUi() {
         val ui = LuaTable()
         ui.fn("toast") { a ->
@@ -1382,6 +1444,24 @@ private class LuaInst(val plugin: InstalledPlugin) {
                 lastToast = now
                 val b = lxBridge
                 if (b != null) post { b.toast(text) }
+            }
+            LuaValue.NONE
+        }
+        // ui.open_url(url) — открыть ссылку Telegram (только https://t.me/… или https://telegram.me/…); не чаще раза в 3 с.
+        ui.fn("open_url") { a ->
+            val url = a.arg(1).tojstring().trim()
+            if (!Regex("^https://(t\\.me|telegram\\.me)/[A-Za-z0-9_/?=&.+-]{1,100}$").matches(url))
+                throw LuaError("ui.open_url: разрешены только ссылки https://t.me/…")
+            val now = System.currentTimeMillis()
+            val c = lxCtx
+            if (c != null && now - lastOpenUrl >= 3000L) {
+                lastOpenUrl = now
+                post {
+                    runCatching {
+                        c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
             }
             LuaValue.NONE
         }
@@ -1445,7 +1525,7 @@ private class LuaInst(val plugin: InstalledPlugin) {
                 fnOrNil(d.get("on_dismiss"), "ui.dialog: on_dismiss"), input, d.get("cancelable").optboolean(true)))
         }
         // ui.settings_page{ id, title, summary, menu, render } — своя страница настроек. render() вызывается приложением,
-        // когда страницу открывают и после каждого действия пользователя; возвращает список компонентов (см. PLUGINS_LUA.md).
+        // когда страницу открывают и после каждого действия пользователя; возвращает список компонентов.
         // Повторный вызов с тем же id обновляет название, подпись и render страницы.
         ui.fn("settings_page") { a -> registerPage(a.checktable(1), false, "ui.settings_page"); LuaValue.NONE }
         // ui.sheet{ id, title, summary, render, on_close } — одноразовая нижняя модалка с такими же компонентами; открывается сразу.
@@ -1598,6 +1678,12 @@ private class LuaInst(val plugin: InstalledPlugin) {
             }
             if (bodyText.length > LX_MAX_BODY_OUT) throw LuaError("http: тело запроса больше ${LX_MAX_BODY_OUT / 1024} КБ")
             val builder = Request.Builder().url(url).header("User-Agent", "ExMusic-Lua/${BuildConfig.VERSION_NAME}")
+            // Необязательные параметры после заголовков: { max_bytes = N } — потолок тела ответа (до 4 МБ, по умолчанию 1 МБ).
+            val opts = a.arg(hdrIdx + 1)
+            val maxBody: Long = if (opts.istable()) {
+                val mb = opts.get("max_bytes")
+                if (mb.isnumber()) mb.tolong().coerceIn(1024L, LX_MAX_HTTP_BODY_BIG) else LX_MAX_HTTP_BODY
+            } else LX_MAX_HTTP_BODY
             val h = a.arg(hdrIdx)
             if (h.istable()) {
                 val ht = h.checktable()
@@ -1629,7 +1715,13 @@ private class LuaInst(val plugin: InstalledPlugin) {
                         val t = LuaTable()
                         t.set("status", LuaValue.valueOf(r.code))
                         t.set("ok", LuaValue.valueOf(r.isSuccessful))
-                        t.set("body", LuaValue.valueOf(r.peekBody(LX_MAX_HTTP_BODY).string()))
+                        // Читаем на байт больше потолка: так видно, что ответ обрезан (r.truncated), а не просто закончился.
+                        val peek = r.peekBody(maxBody + 1)
+                        val raw = peek.bytes()
+                        val cut = raw.size > maxBody
+                        val bytes = if (cut) raw.copyOf(maxBody.toInt()) else raw
+                        t.set("body", LuaValue.valueOf(String(bytes, peek.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)))
+                        t.set("truncated", LuaValue.valueOf(cut))
                         val hs = LuaTable()
                         var cnt = 0
                         for (name in r.headers.names()) {
@@ -1715,6 +1807,129 @@ private class LuaInst(val plugin: InstalledPlugin) {
             LuaValue.NONE
         }
         g.set("theme", th)
+    }
+
+    // ---------- streams: подмена звука и каталог треков (см. PluginStreams.kt) ----------
+
+    private fun installStreams() {
+        val hosts = plugin.manifest.streamHosts.toSet()
+        fun declared(what: String) {
+            if (hosts.isEmpty()) throw LuaError("$what: плагин не объявил серверы звука (в manifest.json нужно contributes.streams.hosts)")
+        }
+        fun metaTable(m: PluginTrackMeta): LuaTable {
+            val r = LuaTable()
+            r.set("id", lxStr(m.id))
+            r.set("title", lxStr(m.title))
+            r.set("artists", lxStr(m.artists))
+            r.set("duration_ms", LuaValue.valueOf(m.durationMs.toDouble()))
+            r.set("virtual", LuaValue.valueOf(m.virtual))
+            return r
+        }
+        val st = LuaTable()
+        // streams.set_sources({ ["123"] = "https://…", ["456"] = { "https://…", "https://…" } }) — заменяет ВСЮ таблицу ссылок плагина.
+        // Возвращает число принятых треков. Ссылок на трек — до 3, по порядку предпочтения.
+        st.fn("set_sources") { a ->
+            declared("streams.set_sources")
+            val t = a.checktable(1)
+            val out = HashMap<String, List<String>>()
+            var e = t.next(LuaValue.NIL)
+            while (!e.arg1().isnil()) {
+                if (out.size >= PluginStreams.MAX_IDS) throw LuaError("streams.set_sources: не больше ${PluginStreams.MAX_IDS} треков")
+                val key = lxStreamId(e.arg1(), "streams.set_sources")
+                val v = e.arg(2)
+                val urls = ArrayList<String>()
+                if (v.type() == LuaValue.TSTRING) urls += lxStreamUrl(v.tojstring(), hosts, "streams.set_sources")
+                else if (v.istable()) {
+                    for (i in 1..minOf(v.length(), PluginStreams.MAX_URLS_PER_ID)) {
+                        val u = v.get(i)
+                        if (u.type() == LuaValue.TSTRING) urls += lxStreamUrl(u.tojstring(), hosts, "streams.set_sources")
+                    }
+                } else throw LuaError("streams.set_sources: для трека $key нужна ссылка или список ссылок")
+                if (urls.isNotEmpty()) out[key] = urls.distinct()
+                e = t.next(e.arg1())
+            }
+            PluginStreams.update(id) { it.copy(sources = out) }
+            LuaValue.valueOf(out.size)
+        }
+        // streams.set_tracks({ { id = "123", title = "…", artists = "…", duration_ms = 200000, virtual = false }, … }) — каталог для поиска.
+        // virtual = true: такого трека нет у сервиса, штатный запрос не делается. Заменяет весь каталог плагина.
+        st.fn("set_tracks") { a ->
+            declared("streams.set_tracks")
+            val t = a.checktable(1)
+            val n = t.length()
+            if (n > PluginStreams.MAX_IDS) throw LuaError("streams.set_tracks: не больше ${PluginStreams.MAX_IDS} треков")
+            val metas = ArrayList<PluginTrackMeta>(n)
+            val seen = HashSet<String>()
+            for (i in 1..n) {
+                val e = t.get(i)
+                if (!e.istable()) continue
+                val tid = lxStreamId(e.get("id"), "streams.set_tracks")
+                if (!seen.add(tid)) continue
+                val dur = e.get("duration_ms")
+                metas += PluginTrackMeta(
+                    id = tid,
+                    title = lxClean(e.get("title").optjstring("") ?: "", 200),
+                    artists = lxClean(e.get("artists").optjstring("") ?: "", 200),
+                    durationMs = if (dur.isnumber()) dur.tolong().coerceIn(0L, 86_400_000L) else 0L,
+                    virtual = e.get("virtual").toboolean(),
+                )
+            }
+            PluginStreams.update(id) { it.copy(tracks = metas, byId = metas.associateBy { m -> m.id }) }
+            LuaValue.valueOf(metas.size)
+        }
+        // streams.set_mode("replace" | "fallback" | "off"): заменять штатный звук / только если штатного нет / ничего не делать.
+        st.fn("set_mode") { a ->
+            declared("streams.set_mode")
+            val m = a.checkjstring(1)
+            if (m != PluginStreams.MODE_REPLACE && m != PluginStreams.MODE_FALLBACK && m != PluginStreams.MODE_OFF)
+                throw LuaError("streams.set_mode: «replace», «fallback» или «off»")
+            PluginStreams.update(id) { it.copy(mode = m) }
+            LuaValue.NONE
+        }
+        // streams.set_search(true|false): показывать ли треки плагина в результатах поиска приложения.
+        st.fn("set_search") { a ->
+            declared("streams.set_search")
+            val on = a.arg(1).toboolean()
+            PluginStreams.update(id) { it.copy(inSearch = on) }
+            LuaValue.NONE
+        }
+        // streams.find(запрос [, лимит]) — поиск по каталогу плагина (без регистра, «ё» = «е»). Пустой запрос — «виртуальные» треки.
+        st.fn("find") { a ->
+            declared("streams.find")
+            val q = a.optjstring(1, "") ?: ""
+            val limit = a.optint(2, 20).coerceIn(1, 100)
+            val r = LuaTable()
+            PluginStreams.find(id, q.take(320), limit).forEachIndexed { i, m -> r.set(i + 1, metaTable(m)) }
+            r
+        }
+        // streams.play({ "id1", "id2", … } [, с_какого]) — запустить очередь из треков каталога плагина (не чаще раза в 1,5 с).
+        st.fn("play") { a ->
+            declared("streams.play")
+            val t = a.checktable(1)
+            val tracks = ArrayList<Track>()
+            for (i in 1..minOf(t.length(), LX_MAX_STREAM_PLAY)) {
+                PluginStreams.track(id, lxStreamId(t.get(i), "streams.play"))?.let { tracks += it }
+            }
+            if (tracks.isEmpty()) return@fn LuaValue.FALSE
+            val now = System.currentTimeMillis()
+            if (now - lastStreamPlay < 1500L) throw LuaError("streams.play: не чаще раза в 1,5 секунды")
+            lastStreamPlay = now
+            val start = (a.optint(2, 1) - 1).coerceIn(0, tracks.size - 1)
+            val b = lxBridge
+            if (b != null) post { b.playTracks(tracks, start) }
+            LuaValue.TRUE
+        }
+        // streams.count() → { sources = число, tracks = число }; streams.has(id); streams.clear() — снять всё.
+        st.fn("count") {
+            val s = PluginStreams.get(id)
+            val r = LuaTable()
+            r.set("sources", LuaValue.valueOf(s.sources.size))
+            r.set("tracks", LuaValue.valueOf(s.tracks.size))
+            r
+        }
+        st.fn("has") { a -> LuaValue.valueOf(PluginStreams.get(id).let { s -> s.sources.containsKey(lxStreamId(a.arg(1), "streams.has")) }) }
+        st.fn("clear") { PluginStreams.remove(id); LuaValue.NONE }
+        g.set("streams", st)
     }
 
     private fun installAppAndMisc() {

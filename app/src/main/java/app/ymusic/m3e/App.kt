@@ -105,7 +105,19 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
         coil3.ImageLoader.Builder(context)
             .components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            // Кэш обложек в памяти ограничен: при долгом прослушивании он раньше раздувался, а Android 17 закрывает приложения,
+            // которые держат слишком много памяти (процесс убивается без сообщения об ошибке).
+            .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.12).build() }
             .build()
+
+    /** Система просит освободить память (приложение свёрнуто и т. п.): сбрасываем кэш обложек, музыка при этом играет дальше. */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

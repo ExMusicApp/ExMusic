@@ -4,17 +4,13 @@ local.properties
 *.keystore
 
 # сборка и IDE
-.gradle/
 build/
-/captures
+.gradle/
 .idea/
 *.iml
-.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
 
-# мусор
-__pycache__/
-*.pyc
-.DS_Store
-
-# собранные плагины (создаются: python3 plugins-examples/build.py)
-plugins-examples/*.exm
+# собранные плагины
+*.exm

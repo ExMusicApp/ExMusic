@@ -2,7 +2,12 @@ package app.ymusic.m3e.player
 
 import android.content.Context
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.ContentMetadataMutations
+import app.ymusic.m3e.App
+import okhttp3.Request
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -109,6 +114,43 @@ object TrackPreloader {
         }
     }
 
+    private const val UNSET = C.LENGTH_UNSET.toLong()
+
+    /**
+     * Полный размер файла: из метаданных кэша, а если их нет — запросом «Range: bytes=0-0» (размер берётся из Content-Range);
+     * найденное запоминается в кэше. Нужен потому, что предзагрузка кладёт в кэш только начало трека (ограниченный запрос), и
+     * размер файла при этом в кэш не попадает: плеер, открыв такой трек, получал неизвестную длину — пропадало время в
+     * уведомлении и переставала работать перемотка (позиция прыгала в начало).
+     */
+    private fun totalLength(ctx: Context, key: String, url: String): Long {
+        val c = cache(ctx)
+        val known = ContentMetadata.getContentLength(c.getContentMetadata(key))
+        if (known != UNSET) return known
+        val total = probeLength(url)
+        if (total > 0) runCatching {
+            val m = ContentMetadataMutations()
+            ContentMetadataMutations.setContentLength(m, total)
+            c.applyContentMetadataMutations(key, m)
+        }
+        return total
+    }
+
+    private fun probeLength(url: String): Long = try {
+        val req = Request.Builder().url(url).header("Range", "bytes=0-0").build()
+        App.instance.http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return@use UNSET
+            val fromRange = r.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+            when {
+                fromRange != null && fromRange > 0 -> fromRange
+                // Сервер проигнорировал Range и ответил целым файлом (тело не читаем).
+                r.code == 200 -> (r.body?.contentLength() ?: UNSET).takeIf { it > 0 } ?: UNSET
+                else -> UNSET
+            }
+        }
+    } catch (e: Exception) {
+        UNSET
+    }
+
     /** Ссылка и ключ кэша для воспроизведения: из памяти, если трек уже готовили, иначе запрос к API. */
     fun streamUrl(api: MusicApi, id: String): Pair<String, String> {
         val r = resolve(api, id)
@@ -118,6 +160,11 @@ object TrackPreloader {
     /** Забыть ссылку трека (например, после ошибки воспроизведения — вдруг протухла). */
     fun forget(id: String) {
         urls.remove(id)
+    }
+
+    /** Забыть все запомненные ссылки: плагин поменял подмену звука, и ссылки, выбранные раньше, могут оказаться не теми. */
+    fun forgetAll() {
+        urls.clear()
     }
 
     /**
@@ -138,6 +185,8 @@ object TrackPreloader {
                     // Для HLS заранее готовится только ссылка: начало «файла» на диск не кладётся.
                     if (r.key.isEmpty()) continue
                     val c = cache(ctx)
+                    // Размер файла нужен плееру для длительности и перемотки, даже если начало уже лежит в кэше.
+                    runCatching { totalLength(ctx, r.key, r.url) }
                     if (c.isCached(r.key, 0, PRELOAD_BYTES)) continue
                     val upstream = cachedFactory(ctx, plainFactory = null).createDataSourceForDownloading()
                     val spec = DataSpec.Builder().setUri(r.url).setKey(r.key).setPosition(0).setLength(PRELOAD_BYTES).build()
@@ -294,7 +343,13 @@ object TrackPreloader {
             val web = scheme == "http" || scheme == "https"
             val d = if (web) cached else plain
             active = d
-            return d.open(if (web) withSoundCloudHeaders(dataSpec) else dataSpec)
+            val len = d.open(if (web) withSoundCloudHeaders(dataSpec) else dataSpec)
+            // Кэш отдал начало трека без размера файла — плеер не узнал бы длительность и не смог бы перематывать.
+            if (web && len == UNSET && dataSpec.length == UNSET && !dataSpec.key.isNullOrEmpty()) {
+                val total = runCatching { totalLength(App.instance, dataSpec.key!!, dataSpec.uri.toString()) }.getOrDefault(UNSET)
+                if (total > dataSpec.position) return total - dataSpec.position
+            }
+            return len
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =

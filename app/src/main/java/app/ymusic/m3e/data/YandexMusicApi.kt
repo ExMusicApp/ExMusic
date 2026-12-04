@@ -811,7 +811,9 @@ class YandexMusicApi(
     private fun parseTracks(arr: JSONArray): List<Track> = (0 until arr.length()).mapNotNull {
         val t = arr.optJSONObject(it) ?: return@mapNotNull null
         // Для аккаунта с Плюсом трек, доступный только премиум-пользователям, тоже годится.
-        if (!t.optBoolean("available", true) && !t.optBoolean("availableForPremiumUsers", false)) return@mapNotNull null
+        // Недоступный трек остаётся в списке, если плагин (Lua-API streams) умеет отдать его звук.
+        if (!t.optBoolean("available", true) && !t.optBoolean("availableForPremiumUsers", false) &&
+            !PluginStreams.has(t.opt("id")?.toString().orEmpty())) return@mapNotNull null
         val artists = t.optJSONArray("artists")?.let { a ->
             (0 until a.length()).joinToString(", ") { i -> a.getJSONObject(i).optString("name") }
         }.orEmpty()
