@@ -194,7 +194,7 @@ plugin.exm (ZIP)
 **Требования:** Android Studio (Ladybug или новее), JDK 17, Android SDK 36.
 
 ```bash
-git clone <адрес-репозитория>
+git clone https://github.com/ExMusicApp/ExMusic
 cd ExMusic
 ./gradlew :app:assembleDebug
 ```
@@ -204,7 +204,7 @@ APK появится в `app/build/outputs/apk/debug/`.
 **Подпись release.** Добавьте в `local.properties` (файл в `.gitignore`):
 
 ```properties
-storeFile=relkey.jks
+storeFile=...
 storePassword=...
 keyAlias=...
 keyPassword=...
