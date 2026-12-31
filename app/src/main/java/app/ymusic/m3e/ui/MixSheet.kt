@@ -151,7 +151,7 @@ private fun MixHeader(on: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
             Surface(
-                shape = MaterialShapes.Cookie9Sided.toShape(), color = bg,
+                shape = MaterialShapes.Cookie9Sided.adaptiveShape(), color = bg,
                 modifier = Modifier.fillMaxSize().rotate(if (on && !ThemeSettings.optimize) angle else 0f),
             ) {}
             Icon(

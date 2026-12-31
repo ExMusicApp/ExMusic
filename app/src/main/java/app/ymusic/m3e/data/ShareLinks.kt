@@ -187,7 +187,7 @@ object ShareLinks {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        runCatching { ctx.startActivity(Intent.createChooser(send, "Поделиться").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { ctx.startActivity(Intent.createChooser(send, app.ymusic.m3e.ui.AppLang.tr("Поделиться")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     /** Файл локального трека целиком: для файлов с устройства ссылки нет, отправляется сам файл. */
@@ -199,7 +199,7 @@ object ShareLinks {
             clipData = android.content.ClipData.newRawUri(t.title, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        runCatching { ctx.startActivity(Intent.createChooser(send, "Поделиться файлом").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { ctx.startActivity(Intent.createChooser(send, app.ymusic.m3e.ui.AppLang.tr("Поделиться файлом")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
@@ -235,7 +235,7 @@ object QrShare {
                 clipData = android.content.ClipData.newRawUri("QR", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            ctx.startActivity(Intent.createChooser(send, "Отправить QR-код").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(Intent.createChooser(send, app.ymusic.m3e.ui.AppLang.tr("Отправить QR-код")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }

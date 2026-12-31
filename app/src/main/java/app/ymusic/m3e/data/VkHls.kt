@@ -119,6 +119,41 @@ object VkHls {
     }
 
     /**
+     * Собирает HLS в один файл [dest], а все запросы делает через [fetch] (источник данных плеера):
+     * для передачи на DLNA-устройства. Понимает главный плейлист, AES-128 и fMP4 (EXT-X-MAP).
+     */
+    fun assemble(fetch: (String) -> ByteArray, url: String, playlist: String, dest: File) {
+        var base = url
+        var text = playlist
+        if (text.contains("#EXT-X-STREAM-INF")) {
+            val lines = text.lines()
+            val best = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }
+                .maxByOrNull { attrs(lines[it])["BANDWIDTH"]?.toLongOrNull() ?: 0L }!!
+            base = resolve(url, lines.drop(best + 1).first { it.isNotBlank() && !it.startsWith("#") }.trim())
+            text = String(fetch(base), Charsets.UTF_8)
+        }
+        val segs = parseMedia(base, text)
+        if (segs.isEmpty()) error("HLS: в плейлисте нет сегментов")
+        val keys = HashMap<String, ByteArray>()
+        val demux = TsAudioDemuxer()
+        dest.outputStream().buffered(256 * 1024).use { out ->
+            text.lines().firstOrNull { it.startsWith("#EXT-X-MAP") }?.let { attrs(it)["URI"] }
+                ?.let { out.write(fetch(resolve(base, it))) }
+            for (s in segs) {
+                var data = fetch(s.url)
+                val k = s.key
+                if (k != null) {
+                    val keyBytes = keys.getOrPut(k.uri) { fetch(k.uri) }
+                    val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                    c.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(k.iv ?: seqIv(s.seq)))
+                    data = c.doFinal(data)
+                }
+                demux.feed(data, out)
+            }
+        }
+    }
+
+    /**
      * Вынимает аудио из MPEG-TS: у пакетов нужного потока отбрасывает заголовки PES и пишет «сырой» поток
      * (mp3-кадры или ADTS-AAC). Если в данных нет TS (сегменты уже mp3/aac), пишет их как есть.
      */

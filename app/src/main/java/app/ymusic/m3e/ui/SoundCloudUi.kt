@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -38,13 +37,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,8 +88,7 @@ internal fun ProviderPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit
             ProviderRow("Яндекс.Музыка", R.drawable.logo_yandex, Modifier.size(28.dp)) { onPick(PICK_YANDEX) }
             ProviderRow("VK Музыка", R.drawable.logo_vk, Modifier.size(28.dp)) { onPick(PICK_VK) }
             ProviderRow("SoundCloud", R.drawable.logo_soundcloud, Modifier.width(36.dp).height(16.dp)) { onPick(PICK_SOUNDCLOUD) }
-            // Вход в Spotify временно закрыт: строка неактивна и подписана «В разработке».
-            ProviderRow("Spotify", R.drawable.logo_spotify, Modifier.size(28.dp), enabled = false, note = "В разработке") { onPick(PICK_SPOTIFY) }
+            ProviderRow("Spotify", R.drawable.logo_spotify, Modifier.size(28.dp)) { onPick(PICK_SPOTIFY) }
         }
     }
 }
@@ -144,7 +138,7 @@ internal fun SoundCloudLoginPage(vm: AppViewModel, onBack: () -> Unit) {
         IconButton(
             onClick = { back() },
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(4.dp),
-        ) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = "Назад") }
+        ) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = AppLang.tr("Назад")) }
 
         Column(
             Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
@@ -198,7 +192,7 @@ internal fun SoundCloudProfileCard(p: ScProfile, modifier: Modifier = Modifier) 
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    shape = MaterialShapes.Cookie9Sided.toShape(),
+                    shape = MaterialShapes.Cookie9Sided.adaptiveShape(),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     modifier = Modifier.size(72.dp),
                 ) {
@@ -206,7 +200,7 @@ internal fun SoundCloudProfileCard(p: ScProfile, modifier: Modifier = Modifier) 
                         Icon(painterResource(R.drawable.ms_person), null, Modifier.size(36.dp))
                         p.avatarUrl?.let {
                             AsyncImage(
-                                model = it, contentDescription = "Аватар",
+                                model = it, contentDescription = AppLang.tr("Аватар"),
                                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -368,7 +362,7 @@ private fun ScUploadDialog(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (cover != null) {
-                                AsyncImage(model = cover, contentDescription = "Обложка", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                AsyncImage(model = cover, contentDescription = AppLang.tr("Обложка"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             } else {
                                 Icon(painterResource(R.drawable.ms_add), null, Modifier.size(28.dp))
                             }
@@ -472,7 +466,7 @@ internal fun ScEditDialog(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     val shown: Any? = cover ?: e.coverUrl
-                                    if (shown != null) AsyncImage(model = shown, contentDescription = "Обложка", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    if (shown != null) AsyncImage(model = shown, contentDescription = AppLang.tr("Обложка"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     else Icon(painterResource(R.drawable.ms_add), null, Modifier.size(28.dp))
                                 }
                             }

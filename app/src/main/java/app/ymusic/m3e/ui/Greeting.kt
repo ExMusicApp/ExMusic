@@ -14,13 +14,10 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,7 +109,7 @@ private fun GreetingServiceRow() {
         }
         Spacer(Modifier.width(8.dp))
         FilledTonalIconButton(onClick = openSettings, modifier = Modifier.size(40.dp)) {
-            Icon(painterResource(R.drawable.ms_settings), contentDescription = "Настройки", modifier = Modifier.size(22.dp))
+            Icon(painterResource(R.drawable.ms_settings), contentDescription = AppLang.tr("Настройки"), modifier = Modifier.size(22.dp))
         }
     }
 }

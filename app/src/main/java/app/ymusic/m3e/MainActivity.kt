@@ -27,6 +27,62 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SEARCH_QUERY = "app.ymusic.m3e.extra.SEARCH_QUERY"
     }
 
+    override fun onResume() {
+        super.onResume()
+        displayManager.registerDisplayListener(displayListener, null)
+        useMaxRefreshRate()
+        if (!isLtpo()) android.view.Choreographer.getInstance().postFrameCallback(keepHighRate)
+    }
+
+    override fun onPause() {
+        android.view.Choreographer.getInstance().removeFrameCallback(keepHighRate)
+        displayManager.unregisterDisplayListener(displayListener)
+        super.onPause()
+    }
+
+    // В режиме «Авто» экран падает до 60 Гц, когда картинка не меняется: пока приложение открыто, рисуем каждый кадр.
+    private val keepHighRate = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            window.decorView.invalidate()
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /** LTPO / адаптивная панель: ей даём снижать частоту самой. Точно это видно только с Android 16, раньше — по режимам 10 Гц и ниже. */
+    private fun isLtpo(): Boolean {
+        @Suppress("DEPRECATION")
+        val display = windowManager.defaultDisplay ?: return false
+        return (android.os.Build.VERSION.SDK_INT >= 36 && display.hasArrSupport()) ||
+            display.supportedModes.any { it.refreshRate <= 10.5f }
+    }
+
+    private val displayManager get() = getSystemService(android.hardware.display.DisplayManager::class.java)
+
+    private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) = useMaxRefreshRate()
+    }
+
+    /** Максимальная частота экрана (90/120/144 Гц), если телефон её поддерживает; разрешение не меняем. */
+    private fun useMaxRefreshRate() {
+        @Suppress("DEPRECATION")
+        val display = windowManager.defaultDisplay ?: return
+        val current = display.mode
+        val best = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply {
+            preferredDisplayModeId = best.modeId
+            preferredRefreshRate = best.refreshRate
+        }
+        // Android 15+: не даём системе самой занижать частоту ради экономии.
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            window.isFrameRatePowerSavingsBalanced = false
+            window.decorView.requestedFrameRate = best.refreshRate
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -42,6 +98,19 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) app.ymusic.m3e.data.Updates.checkOnLaunch()
         handleIntent(intent)
         setContent { YMusicTheme { AppRoot(vm) } }
+    }
+
+    // Пока музыка идёт на DLNA-устройство, кнопки громкости регулируют его.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val cast = app.ymusic.m3e.dlna.DlnaCast
+            if (cast.active && cast.state.value.volume != null) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) cast.volumeKey(code == android.view.KeyEvent.KEYCODE_VOLUME_UP)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // Все касания проходят здесь: из них вибро берёт силу и скорость нажатия.
@@ -70,6 +139,8 @@ class MainActivity : ComponentActivity() {
     // смотрим, нет ли в буфере обмена такой ссылки, и предлагаем её открыть (Настройки → Редактор интерфейса → Ссылки).
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Китайские прошивки сбрасывают частоту после шторки и диалогов: просим заново.
+        if (hasFocus) useMaxRefreshRate()
         if (!hasFocus || !app.ymusic.m3e.ui.UiLayout.clipLinks) return
         runCatching {
             val cm = getSystemService(android.content.ClipboardManager::class.java)

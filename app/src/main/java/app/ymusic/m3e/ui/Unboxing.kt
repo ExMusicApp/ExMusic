@@ -2,6 +2,7 @@
 
 package app.ymusic.m3e.ui
 
+import androidx.compose.ui.graphics.Brush
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,16 +44,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -146,7 +146,7 @@ internal fun UnboxingTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }
-                        .clip(MaterialShapes.Cookie12Sided.toShape()).background(c.tertiary),
+                        .clip(MaterialShapes.Cookie12Sided.adaptiveShape()).background(c.tertiary),
                 )
                 Icon(painterResource(R.drawable.ms_leaderboard), null, Modifier.size(28.dp), tint = c.onTertiary)
             }
@@ -229,18 +229,47 @@ private fun UnboxStoryScreen(vm: AppViewModel, story: UnboxStory, onBack: () -> 
         if (unboxIsWave(slide)) vm.startWave()
         else if (slide.tracks.isNotEmpty() && !slide.id.contains("intro")) vm.play(slide.tracks, 0)
     }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть") }
-            val c = MaterialTheme.colorScheme
-            Row(Modifier.weight(1f).height(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                repeat(count) { i ->
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                            .background(if (i <= pager.currentPage) c.primary else c.surfaceContainerHighest),
-                    )
-                }
+    // Первый слайд белый, остальные — сине-фиолетовые, как в Apple Music Replay.
+    // В стиле UWP — плоская чёрная распаковка с акцентным цветом, без стекла.
+    val metro = StyleSettings.metro
+    val accent = MaterialTheme.colorScheme.primary
+    val light = !metro && pager.currentPage == 0
+    val bg by androidx.compose.animation.animateColorAsState(if (metro) Color.Black else if (light) Color.White else ReplayBlue, tween(animMs(400)), label = "replayBg")
+    val fg = if (light) Color.Black else Color.White
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
+            primary = if (metro) accent else if (light) ReplayBlue else Color.White,
+            onPrimary = if (metro) Color.Black else if (light) Color.White else ReplayBlue,
+            surface = bg, onSurface = fg, onSurfaceVariant = fg.copy(alpha = 0.7f),
+            secondaryContainer = fg.copy(alpha = 0.16f), onSecondaryContainer = fg,
+        ),
+    ) {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides fg) {
+    Column(Modifier.fillMaxSize().background(bg)) {
+        Box(Modifier.fillMaxWidth().padding(end = 14.dp, top = 8.dp), contentAlignment = Alignment.CenterEnd) {
+            if (metro) {
+                // UWP: плоская квадратная кнопка без бликов и стеклянной каймы.
+                Box(
+                    Modifier.size(40.dp).background(fg.copy(alpha = 0.12f)).clickable(onClick = withHaptic(HapticKind.Tick, onBack)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) }
+            } else {
+                // Стеклянная круглая кнопка.
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(fg.copy(alpha = 0.12f))
+                        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.6f), Color.White.copy(alpha = 0.08f))), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) } }
             }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).height(3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(count) { i ->
+                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fg.copy(alpha = if (i <= pager.currentPage) 1f else 0.3f)))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            M3Text(if (metro) AppLang.tr("распаковка 2026") else "Replay", Modifier.weight(1f), fontSize = 24.sp, fontWeight = if (metro) FontWeight.Light else FontWeight.Black)
+            M3Text(AppLang.tr("Яндекс Музыка"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { page ->
             val slide = story.slides[page]
@@ -255,7 +284,11 @@ private fun UnboxStoryScreen(vm: AppViewModel, story: UnboxStory, onBack: () -> 
             }
         }
     }
+    }
+    }
 }
+
+private val ReplayBlue = Color(0xFF5265E8)
 
 // ---------- Слайд ----------
 
@@ -264,21 +297,16 @@ private class UnboxPal(val container: Color, val content: Color, val accent: Col
 @Composable
 private fun unboxPal(i: Int): UnboxPal {
     val c = MaterialTheme.colorScheme
-    return when (i % 4) {
-        0 -> UnboxPal(c.primaryContainer, c.onPrimaryContainer, c.primary, c.onPrimary)
-        1 -> UnboxPal(c.tertiaryContainer, c.onTertiaryContainer, c.tertiary, c.onTertiary)
-        2 -> UnboxPal(c.secondaryContainer, c.onSecondaryContainer, c.secondary, c.onSecondary)
-        else -> UnboxPal(c.surfaceContainerHighest, c.onSurface, c.primary, c.onPrimary)
-    }
+    return UnboxPal(Color.Transparent, c.onSurface, c.primary, c.onPrimary)
 }
 
 @Composable
 private fun unboxShape(i: Int): Shape = when (((i % 5) + 5) % 5) {
-    0 -> MaterialShapes.Cookie9Sided.toShape()
-    1 -> MaterialShapes.Cookie12Sided.toShape()
-    2 -> MaterialShapes.Clover4Leaf.toShape()
-    3 -> MaterialShapes.Sunny.toShape()
-    else -> MaterialShapes.Flower.toShape()
+    0 -> MaterialShapes.Cookie9Sided.adaptiveShape()
+    1 -> MaterialShapes.Cookie12Sided.adaptiveShape()
+    2 -> MaterialShapes.Clover4Leaf.adaptiveShape()
+    3 -> MaterialShapes.Sunny.adaptiveShape()
+    else -> MaterialShapes.Flower.adaptiveShape()
 }
 
 /** Угол медленного вращения декоративных фигур; при включённой «Оптимизации» фигуры стоят. */
@@ -303,7 +331,6 @@ private fun unboxHeroIcon(id: String): Int = when {
 @Composable
 private fun UnboxSlideView(slide: UnboxSlide, index: Int, active: Boolean, onPrev: () -> Unit, onNext: () -> Unit, modifier: Modifier) {
     val pal = unboxPal(index)
-    val spin by unboxSpin(45000)
     val enter by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = tween(animMs(500), easing = FastOutSlowInEasing),
@@ -318,10 +345,6 @@ private fun UnboxSlideView(slide: UnboxSlide, index: Int, active: Boolean, onPre
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val h = maxHeight
-            Box(
-                Modifier.align(Alignment.TopEnd).offset(x = 70.dp, y = (-70).dp).size(240.dp)
-                    .graphicsLayer { rotationZ = spin }.clip(unboxShape(index + 1)).background(pal.accent.copy(alpha = 0.14f)),
-            )
             val textOnly = c is UnboxContent.Blocks && c.blocks.all { it is UnboxBlock.Text }
             val top = c is UnboxContent.Blocks && c.align == UnboxAlign.Top
             val arrangement = when {
@@ -333,10 +356,9 @@ private fun UnboxSlideView(slide: UnboxSlide, index: Int, active: Boolean, onPre
                 Modifier.graphicsLayer { alpha = enter; translationY = (1f - enter) * 48f }
                     .clipToBounds().verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = h).padding(24.dp),
                 verticalArrangement = arrangement,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
             ) {
                 val heroSize = (h * 0.38f).coerceIn(140.dp, 300.dp)
-                if (textOnly && !top) UnboxHero(slide.id, pal, heroSize, index)
                 when (c) {
                     is UnboxContent.Blocks -> c.blocks.forEachIndexed { bi, b ->
                         when (b) {
@@ -355,7 +377,6 @@ private fun UnboxSlideView(slide: UnboxSlide, index: Int, active: Boolean, onPre
                     is UnboxContent.Entity -> UnboxEntity(c, pal, index)
                     is UnboxContent.Collage -> UnboxCollage(c, pal, index)
                 }
-                if (textOnly && top) UnboxHero(slide.id, pal, heroSize, index)
                 slide.disclaimer?.let {
                     M3Text(
                         unboxHtml(it, pal.content), style = MaterialTheme.typography.labelSmall,
@@ -388,8 +409,8 @@ private fun UnboxText(b: UnboxBlock.Text, color: Color) {
         else -> t.bodyLarge
     }
     FitText(
-        text = b.text, modifier = Modifier.fillMaxWidth(), style = style,
-        maxLines = if (b.headline) 4 else 6, color = color, textAlign = TextAlign.Center,
+        text = b.text, modifier = Modifier.fillMaxWidth(), style = if (b.headline) style.copy(fontWeight = if (StyleSettings.metro) FontWeight.Light else FontWeight.Black) else style,
+        maxLines = if (b.headline) 4 else 6, color = color, textAlign = TextAlign.Start,
     )
 }
 
@@ -414,7 +435,7 @@ private fun UnboxCounter(value: Long, active: Boolean, color: Color) {
     val len = unboxGroup(value).length
     val sp = when { len <= 5 -> 88.sp; len <= 7 -> 72.sp; else -> 56.sp }
     M3Text(
-        unboxGroup(v.toLong()), color = color, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+        unboxGroup(v.toLong()), color = color, maxLines = 1, softWrap = false, textAlign = TextAlign.Start,
         style = MaterialTheme.typography.displayLargeEmphasized.copy(fontSize = sp, lineHeight = sp * 1.1f),
     )
 }
@@ -448,24 +469,14 @@ private fun UnboxRankRow(i: Int, e: UnboxEntry, numbered: Boolean, pal: UnboxPal
         animationSpec = tween(animMs(450), delayMillis = if (ThemeSettings.optimize) 0 else 70 * i, easing = FastOutSlowInEasing),
         label = "unboxRow",
     )
-    Surface(
-        Modifier.fillMaxWidth().graphicsLayer { alpha = a; translationX = (1f - a) * 60f },
-        shape = RoundedCornerShape(28.dp), color = pal.content.copy(alpha = 0.08f),
+    Row(
+        Modifier.fillMaxWidth().graphicsLayer { alpha = a * (1f - 0.1f * i).coerceAtLeast(0.55f); translationX = (1f - a) * 60f },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (numbered) {
-                Box(
-                    Modifier.size(36.dp).clip(MaterialShapes.Cookie6Sided.toShape()).background(pal.accent),
-                    contentAlignment = Alignment.Center,
-                ) { M3Text("${i + 1}", color = pal.onAccent, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-            }
-            e.image?.let {
-                Cover(model = unboxImageUrl(it, 200), modifier = Modifier.size(56.dp).clip(unboxShape(seed + i)))
-            }
-            Column(Modifier.weight(1f)) {
-                M3Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, color = pal.content)
-                e.subtitle?.let { M3Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, color = pal.content.copy(alpha = 0.75f)) }
-            }
+        e.image?.let { Cover(model = unboxImageUrl(it, 200), modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp))) }
+        Column(Modifier.weight(1f)) {
+            M3Text(if (numbered) "${i + 1}. ${e.title}" else e.title, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Black, maxLines = 2, color = pal.content)
+            e.subtitle?.let { M3Text(it, fontSize = 15.sp, maxLines = 1, color = pal.content.copy(alpha = 0.75f)) }
         }
     }
 }
@@ -500,7 +511,7 @@ private fun UnboxFlags(c: UnboxContent.Flags, pal: UnboxPal, seed: Int) {
 @Composable
 private fun UnboxEntity(c: UnboxContent.Entity, pal: UnboxPal, seed: Int) {
     FitText(c.title, Modifier.fillMaxWidth(), MaterialTheme.typography.headlineSmallEmphasized, maxLines = 5, color = pal.content, textAlign = TextAlign.Center)
-    c.image?.let { Cover(model = unboxImageUrl(it, 800), modifier = Modifier.size(280.dp).clip(MaterialShapes.Cookie12Sided.toShape())) }
+    c.image?.let { Cover(model = unboxImageUrl(it, 800), modifier = Modifier.size(280.dp).clip(MaterialShapes.Cookie12Sided.adaptiveShape())) }
     c.name?.let {
         Surface(shape = CircleShape, color = pal.accent, contentColor = pal.onAccent) {
             M3Text(it, Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 2, textAlign = TextAlign.Center)

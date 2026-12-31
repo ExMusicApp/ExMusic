@@ -40,23 +40,12 @@ data class ScProxyConfig(
     val frag: Int = -1,
 )
 
-/** Найденная подбором командная строка для ByeByeDPI и время, за которое открылись API и CDN SoundCloud. */
-data class ByeStrategy(val cmd: String, val ms: Long)
-
 /** Настройки обхода блокировки SoundCloud (SharedPreferences «sc_proxy», пароль — в зашифрованных). */
 object ScProxySettings {
     private var prefs: SharedPreferences? = null
     private var secure: SharedPreferences? = null
 
     var config by mutableStateOf(ScProxyConfig())
-        private set
-
-    /** Стратегии ByeByeDPI, найденные подбором (пусто — подбор ещё не делали или ничего не сработало). */
-    var byeStrategies by mutableStateOf<List<ByeStrategy>>(emptyList())
-        private set
-
-    /** Номер выбранной стратегии в [byeStrategies]. */
-    var byeChosen by mutableStateOf(0)
         private set
 
     /**
@@ -67,7 +56,7 @@ object ScProxySettings {
 
     internal fun group(host: String): String = host.lowercase().trimEnd('.').let { if (it.endsWith("sndcdn.com") || it.endsWith("soundcloud.cloud")) "cdn" else "site" }
 
-    fun autoStrategy(host: String): Int = autoMap[group(host)] ?: 0
+    fun autoStrategy(host: String): Int = autoMap[group(host)]?.takeIf { it in TlsSplit.WORKING } ?: TlsSplit.WORKING.first()
 
     fun init(context: Context) {
         val app = context.applicationContext
@@ -94,15 +83,27 @@ object ScProxySettings {
             ),
             frag = p.getInt("frag", -1).coerceIn(-1, TlsSplit.STRATEGIES - 1),
         )
-        byeStrategies = runCatching {
-            val arr = org.json.JSONArray(p.getString("bye_strategies", "[]"))
-            List(arr.length()) { i -> arr.getJSONObject(i).let { ByeStrategy(it.getString("cmd"), it.optLong("ms")) } }
-        }.getOrDefault(emptyList())
-        byeChosen = p.getInt("bye_chosen", 0).coerceIn(0, maxOf(0, byeStrategies.size - 1))
+        autoForSpotify = p.getBoolean("auto_spotify", true)
+        // Связки с ByeByeDPI больше нет: кто ходил через него, переводится на встроенный обход.
+        val u = config.upstream
+        if (config.mode == ScProxyMode.CUSTOM && u.host == "127.0.0.1" && u.port == 1080) setMode(ScProxyMode.BUILTIN)
         val legacy = p.getInt("auto", 0).coerceIn(0, TlsSplit.STRATEGIES - 1)
         listOf("site", "cdn").forEach { g ->
             autoMap[g] = p.getInt("auto_$g", legacy).coerceIn(0, TlsSplit.STRATEGIES - 1)
         }
+    }
+
+    /** Включать встроенный обход при добавлении аккаунта Spotify (его треки играют через SoundCloud). */
+    var autoForSpotify by mutableStateOf(true)
+        private set
+
+    fun updateAutoForSpotify(on: Boolean) {
+        autoForSpotify = on
+        prefs?.edit()?.putBoolean("auto_spotify", on)?.apply()
+    }
+
+    fun onSpotifyAdded() {
+        if (autoForSpotify && config.mode == ScProxyMode.OFF) setMode(ScProxyMode.BUILTIN)
     }
 
     fun setMode(mode: ScProxyMode) {
@@ -119,20 +120,6 @@ object ScProxySettings {
         // Если шифрованное хранилище недоступно, пароль живёт только до закрытия приложения.
         runCatching { secure?.edit()?.putString("pass", u.pass)?.apply() }
         ScProxy.onSettingsChanged()
-    }
-
-    @JvmName("updateByeStrategies")
-    fun setByeStrategies(list: List<ByeStrategy>) {
-        byeStrategies = list
-        byeChosen = 0
-        val arr = org.json.JSONArray()
-        list.forEach { arr.put(org.json.JSONObject().put("cmd", it.cmd).put("ms", it.ms)) }
-        prefs?.edit()?.putString("bye_strategies", arr.toString())?.putInt("bye_chosen", 0)?.apply()
-    }
-
-    fun chooseByeStrategy(i: Int) {
-        byeChosen = i.coerceIn(0, maxOf(0, byeStrategies.size - 1))
-        prefs?.edit()?.putInt("bye_chosen", byeChosen)?.apply()
     }
 
     fun setFrag(frag: Int) {

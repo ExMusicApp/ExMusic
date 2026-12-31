@@ -9,23 +9,25 @@ package app.ymusic.m3e.data
  */
 internal object TlsSplit {
     /** Сколько всего есть приёмов (см. [plan]). Номера 0..3 не менять: они сохранены в настройках. */
-    const val STRATEGIES = 7
+    const val STRATEGIES = 13
 
     val STRATEGY_NAMES = listOf(
         "TCP-пакеты", "TLS-записи", "мелкое дробление", "без дробления",
         "disorder", "OOB-байт", "TLS-записи и disorder",
+        "zapret multisplit", "zapret multidisorder", "zapret TLS-записи",
+        "Ex-надрез", "Ex-лесенка", "Ex-тройка",
     )
 
-    /** Порядок перебора в автоматическом режиме: сначала самые «пробивные», «без дробления» — в конце. */
-    private val AUTO_ORDER = intArrayOf(0, 4, 5, 1, 6, 2, 3)
+    /** Участвуют в автоматическом режиме и подборе: сначала проверенные по логам, затем новые Ex. Остальные — запасные. */
+    val WORKING = listOf(8, 6, 5, 9, 10, 11, 12)
 
     /**
-     * Порядок перебора, начиная с приёма [first]: дальше по кругу в порядке [AUTO_ORDER].
+     * Порядок перебора, начиная с приёма [first]: дальше по кругу в порядке [WORKING].
      * Так следующий запрос после неудачи начинает с ещё не опробованного приёма.
      */
     fun autoOrder(first: Int): List<Int> {
-        val i = AUTO_ORDER.indexOf(first).takeIf { it >= 0 } ?: 0
-        return List(AUTO_ORDER.size) { AUTO_ORDER[(i + it) % AUTO_ORDER.size] }
+        val i = WORKING.indexOf(first).takeIf { it >= 0 } ?: 0
+        return List(WORKING.size) { WORKING[(i + it) % WORKING.size] }
     }
 
     /**
@@ -83,6 +85,15 @@ internal object TlsSplit {
         return out
     }
 
+    /** Середина домена второго уровня: в «api.soundcloud.com» это середина «soundcloud». */
+    private fun midSld(rec: ByteArray, sni: IntArray): Int {
+        val name = String(rec, sni[0], sni[1] - sni[0], Charsets.US_ASCII)
+        val last = name.lastIndexOf('.')
+        if (last <= 0) return sni[0] + maxOf(1, name.length / 2)
+        val start = name.lastIndexOf('.', last - 1) + 1
+        return sni[0] + start + maxOf(1, (last - start) / 2)
+    }
+
     /**
      * Части, которые нужно отправить серверу по очереди (каждая отдельным TCP-пакетом).
      *  0 — исходная запись режется на два TCP-пакета посередине имени сайта;
@@ -97,8 +108,28 @@ internal object TlsSplit {
     fun plan(rec: ByteArray, strategy: Int): List<Step> {
         if (strategy == 3 || strategy !in 0 until STRATEGIES) return listOf(Step(rec))
         val sni = findSni(rec) ?: return listOf(Step(rec))
+        // findSni нашёл имя, значит запись заведомо длиннее позиций, используемых ниже.
         val mid = sni[0] + maxOf(1, (sni[1] - sni[0]) / 2)
+        // Позиции из стратегий zapret: 1 (сразу после первого байта), начало имени и середина домена второго уровня (midsld).
+        val midSld = midSld(rec, sni)
+        fun cuts(vararg at: Int): List<Pair<Int, Int>> {
+            val points = (at.filter { it > 0 && it < rec.size }.distinct().sorted())
+            return (listOf(0) + points).zip(points + rec.size)
+        }
         return when (strategy) {
+            // Ex-надрез: две TLS-записи, граница в самом начале ClientHello; каждая запись — своим TCP-пакетом.
+            10 -> listOf(Step(record(rec, 5, 7)), Step(record(rec, 7, rec.size)))
+            // Ex-лесенка: несколько коротких записей в начале и остаток.
+            11 -> listOf(5, 7, 10, 14, 19, rec.size).zipWithNext().map { (a, b) -> Step(record(rec, a, b)) }
+            // Ex-тройка: TLS не меняется, байты уходят тремя TCP-пакетами примерно поровну.
+            12 -> cuts(rec.size / 3, rec.size * 2 / 3).map { (a, b) -> Step(rec.copyOfRange(a, b)) }
+            7 -> cuts(1, sni[0], midSld, sni[1] - 1).map { (a, b) -> Step(rec.copyOfRange(a, b)) }
+            8 -> cuts(1, midSld).let { parts ->
+                // Все части, кроме последней, доходят позже: сервер получает их в обратном порядке.
+                parts.mapIndexed { i, (a, b) -> Step(rec.copyOfRange(a, b), lowTtl = i < parts.lastIndex) }
+            }
+            9 -> listOf(5, 6, sni[0], midSld, rec.size).distinct().sorted().zipWithNext()
+                .map { (a, b) -> Step(record(rec, a, b)) }
             0 -> listOf(Step(rec.copyOfRange(0, mid)), Step(rec.copyOfRange(mid, rec.size)))
             1 -> listOf(Step(record(rec, 5, mid)), Step(record(rec, mid, rec.size)))
             2 -> listOf(Step(record(rec, 5, sni[0])), Step(record(rec, sni[0], mid)), Step(record(rec, mid, rec.size)))

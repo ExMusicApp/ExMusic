@@ -18,10 +18,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -87,7 +85,7 @@ internal fun VkLoginPage(vm: AppViewModel, onBack: () -> Unit) {
         IconButton(
             onClick = { back() },
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(4.dp),
-        ) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = "Назад") }
+        ) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = AppLang.tr("Назад")) }
 
         // Токен получен: идёт проверка — страница закрыта индикатором.
         if (ui.busy) {

@@ -459,9 +459,11 @@ object ScProxy {
         // а SNI он всё равно берёт из ClientHello и применяет свои приёмы.
         val target: InetAddress? = if (isLocalUpstream(u.host)) {
             runCatching { ScDoh.resolve(host).firstOrNull() }.getOrNull()
-        } else null
-        val addrs = ScDoh.resolve(u.host)
-        val s = connectAny(u.host, addrs, u.port) ?: throw IOException("не удалось подключиться к ${u.host}:${u.port}")
+        } else null        // Local upstream is the phone itself, so resolve it without DoH.
+        val addrs = if (isLocalUpstream(u.host)) {
+            listOf(if (u.host.trim().equals("::1", ignoreCase = true)) InetAddress.getByName("::1") else InetAddress.getByName("127.0.0.1"))
+        } else ScDoh.resolve(u.host)
+        val s = connectAny(u.host, addrs, u.port) ?: throw IOException("upstream connection failed: ${u.host}:${u.port}")
         try {
             s.soTimeout = 10000
             val inp = s.getInputStream()

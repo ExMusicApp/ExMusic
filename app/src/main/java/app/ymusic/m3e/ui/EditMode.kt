@@ -817,7 +817,7 @@ internal class DockGroup : EditGroup(LScreen.DOCK, horizontal = true) {
     override fun owns(b: Enum<*>): Boolean = b is Tab
     override fun ordered(): List<Enum<*>> = NavSettings.tabs
     override fun isHidden(b: Enum<*>): Boolean = b is Tab && b !in NavSettings.tabs
-    override fun hiddenBlocks(): List<Enum<*>> = Tab.entries.filter { it !in NavSettings.tabs }
+    override fun hiddenBlocks(): List<Enum<*>> = Tab.classic.filter { it !in NavSettings.tabs }
     override fun canHide(b: Enum<*>): Boolean = b is Tab && b.removable && NavSettings.tabs.size > 1
     override fun setHidden(b: Enum<*>, hidden: Boolean) { if (b is Tab) NavSettings.setVisible(b, !hidden) }
 
@@ -857,7 +857,7 @@ internal class DockGroup : EditGroup(LScreen.DOCK, horizontal = true) {
 internal fun LayoutEditOverlay(tab: Tab, playerOpen: Boolean, miniShown: Boolean, hideFab: Boolean) {
     if (!UiLayout.editMode) return
     val current: String? = if (playerOpen) LScreen.PLAYER else when (tab) {
-        Tab.Home -> LScreen.HOME
+        Tab.Home, Tab.New, Tab.Radio -> LScreen.HOME
         Tab.Playlists -> LScreen.PLAYLISTS
         Tab.Profile -> LScreen.PROFILE
         else -> null
@@ -877,7 +877,7 @@ internal fun LayoutEditOverlay(tab: Tab, playerOpen: Boolean, miniShown: Boolean
                 SmallFloatingActionButton(
                     onClick = { LayoutEdit.stop() },
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).offset(y = (-64).dp),
-                ) { Icon(painterResource(R.drawable.ms_check), contentDescription = "Готово") }
+                ) { Icon(painterResource(R.drawable.ms_check), contentDescription = AppLang.tr("Готово")) }
             }
             FloatingActionButton(
                 onClick = {
@@ -887,7 +887,7 @@ internal fun LayoutEditOverlay(tab: Tab, playerOpen: Boolean, miniShown: Boolean
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = FAB_END),
                 containerColor = if (editing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
                 contentColor = if (editing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-            ) { Icon(painterResource(R.drawable.ms_edit), contentDescription = if (editing) "Панель правки" else "Править интерфейс") }
+            ) { Icon(painterResource(R.drawable.ms_edit), contentDescription = if (editing) AppLang.tr("Панель правки") else AppLang.tr("Править интерфейс")) }
         }
     }
 }
@@ -972,7 +972,7 @@ private fun EditPanelHost() {
                     )
                     // Убрать панель обратно в карандаш: правка продолжает работать.
                     IconButton(onClick = { LayoutEdit.setPanelOpen(false) }) {
-                        Icon(painterResource(R.drawable.ms_chevron_right), contentDescription = "Убрать панель")
+                        Icon(painterResource(R.drawable.ms_chevron_right), contentDescription = AppLang.tr("Убрать панель"))
                     }
                     TextButton(onClick = { LayoutEdit.stop() }) { Text("Готово") }
                 }
@@ -1143,7 +1143,7 @@ private fun SelectionToolbar(g: EditGroup, b: Enum<*>, r: Rect) {
             TextButton(onClick = { g.setHidden(b, true); LayoutEdit.select(null) }, enabled = g.canHide(b)) { Text("Скрыть") }
             TextButton(onClick = { g.reset(b) }) { Text("Сброс") }
             IconButton(onClick = { LayoutEdit.select(null) }) {
-                Icon(painterResource(R.drawable.ms_close), contentDescription = "Снять выбор")
+                Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Снять выбор"))
             }
         }
     }
@@ -1159,12 +1159,12 @@ private fun SelectedControls(g: EditGroup, b: Enum<*>) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         // Стрелки: у вертикальных списков вверх / вниз, у рядов кнопок влево / вправо.
         FilledTonalIconButton(onClick = { g.move(b, -1) }) {
-            Icon(painterResource(if (g.horizontal) R.drawable.ms_arrow_back else R.drawable.ms_arrow_upward), contentDescription = if (g.horizontal) "Влево" else "Вверх")
+            Icon(painterResource(if (g.horizontal) R.drawable.ms_arrow_back else R.drawable.ms_arrow_upward), contentDescription = if (g.horizontal) AppLang.tr("Влево") else AppLang.tr("Вверх"))
         }
         FilledTonalIconButton(onClick = { g.move(b, 1) }) {
             Icon(
                 painterResource(if (g.horizontal) R.drawable.ms_arrow_back else R.drawable.ms_arrow_upward),
-                contentDescription = if (g.horizontal) "Вправо" else "Вниз",
+                contentDescription = if (g.horizontal) AppLang.tr("Вправо") else AppLang.tr("Вниз"),
                 modifier = Modifier.rotate(180f),
             )
         }
@@ -1223,5 +1223,37 @@ private fun StepperRow(label: String, value: String, canMinus: Boolean, canPlus:
         FilledTonalIconButton(onClick = onMinus, enabled = canMinus) { Text("−") }
         Text(value, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(76.dp))
         FilledTonalIconButton(onClick = onPlus, enabled = canPlus) { Text("+") }
+    }
+}
+
+/**
+ * Ряд кнопок строго в одну строку. Элементы с [wrapFill] забирают свободное место (или ничего, если его нет);
+ * если кнопки шире ряда, весь ряд пропорционально уменьшается — на вторую строку ничего не переносится.
+ */
+@Composable
+internal fun FitRow(modifier: Modifier = Modifier, spread: Boolean = false, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val loose = Constraints(maxHeight = constraints.maxHeight)
+        val fixed = measurables.map { if (it.layoutId == WRAP_FILL_ID) null else it.measure(loose) }
+        val fixedW = fixed.sumOf { it?.width ?: 0 }
+        val fills = fixed.count { it == null }
+        val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else fixedW
+        val share = if (fills == 0) 0 else ((maxW - fixedW) / fills).coerceAtLeast(0)
+        val placed = measurables.mapIndexed { i, m -> fixed[i] ?: m.measure(Constraints.fixedWidth(share)) }
+        val rowW = fixedW + share * fills
+        val scale = if (rowW > maxW && rowW > 0) maxW.toFloat() / rowW else 1f
+        val h = placed.maxOfOrNull { it.height } ?: 0
+        val gap = if (spread && fills == 0 && rowW < maxW) (maxW - rowW).toFloat() / (placed.size + 1) else 0f
+        layout(constraints.constrainWidth(if (gap > 0f) maxW else (rowW * scale).toInt()), constraints.constrainHeight((h * scale).toInt())) {
+            var x = gap
+            placed.forEach { p ->
+                p.placeRelativeWithLayer((x * scale).toInt(), ((h - p.height) / 2f * scale).toInt()) {
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                }
+                x += p.width + gap
+            }
+        }
     }
 }

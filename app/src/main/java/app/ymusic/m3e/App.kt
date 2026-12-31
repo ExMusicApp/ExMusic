@@ -58,10 +58,29 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     /** Источник данных плеера: его же берёт временный плеер микса треков (см. [CrossfadeController]), поэтому микс работает во всех сервисах. */
     private var playerSourceFactory: DataSource.Factory? = null
 
+    /** Источник данных плеера — для передачи трека на DLNA-устройство. */
+    fun sourceFactory(): DataSource.Factory {
+        player // создаёт источник, если плеера ещё нет
+        return checkNotNull(playerSourceFactory)
+    }
+
+    /** Декодеры плеера с обработкой караоке в звуковом тракте. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun renderers() = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+        override fun buildAudioSink(
+            context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+        ): androidx.media3.exoplayer.audio.AudioSink =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(app.ymusic.m3e.player.KaraokeProcessor()))
+                .build()
+    }
+
     /** Второй плеер для микса: играет затихающий хвост трека, звуковой фокус не берёт — им управляет основной. */
     private fun buildTailPlayer(): ExoPlayer {
         val f = checkNotNull(playerSourceFactory) { "плеер ещё не создан" }
-        return ExoPlayer.Builder(this)
+        return ExoPlayer.Builder(this, renderers())
             .setMediaSourceFactory(DefaultMediaSourceFactory(f).also { it.setLoadErrorHandlingPolicy(app.ymusic.m3e.player.RateLimitPolicy()) })
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -131,12 +150,14 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         app.ymusic.m3e.data.WaveSeen.init(this)
         app.ymusic.m3e.ui.GreetingSettings.init(this)
         app.ymusic.m3e.data.ScWaveSources.init(this)
+        app.ymusic.m3e.data.WaveArtists.init(this)
         app.ymusic.m3e.data.ScProxySettings.init(this)
         app.ymusic.m3e.ui.TabletSettings.init(this)
         app.ymusic.m3e.ui.AppLang.init(this)
         app.ymusic.m3e.ui.UiLayout.init(this)
         app.ymusic.m3e.ui.UiStyle.init(this)
         app.ymusic.m3e.ui.GlassSettings.init(this)
+        app.ymusic.m3e.ui.StyleSettings.init(this)
         LocalFilesSettings.init(this)
         app.ymusic.m3e.data.LocalModeSettings.init(this)
         app.ymusic.m3e.data.DevicePlaylists.init(this)
@@ -152,7 +173,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             http, { tokenStore.tokenFor(Provider.VK) }, { tokenStore.activeVkClient },
             getSharedPreferences("vk_music", MODE_PRIVATE),
         )
-        api = MusicRouter(yandexApi, vkApi, app.ymusic.m3e.data.SoundCloudApi(tokenStore), app.ymusic.m3e.data.SpotifyApi(tokenStore)) { tokenStore.activeProvider }
+        val scApi = app.ymusic.m3e.data.SoundCloudApi(tokenStore)
+        api = MusicRouter(yandexApi, vkApi, scApi, app.ymusic.m3e.data.SpotifyApi(tokenStore, scApi)) { tokenStore.activeProvider }
         // Высокое качество — только с Плюсом: без подписки всегда обычный поток, какой бы ни был переключатель.
         // У VK Плюса нет: переключатель выбирает лучший вариант потока, если сервер их отдаёт несколько.
         api.highQuality = {
@@ -203,7 +225,7 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         // Токен SoundCloud для запросов плеера (плейлист HLS без него получает 429).
         TrackPreloader.scAuth = { (api as? MusicRouter)?.soundCloud?.playbackAuth() }
         playerSourceFactory = recovering
-        return ExoPlayer.Builder(this)
+        return ExoPlayer.Builder(this, renderers())
             .setMediaSourceFactory(DefaultMediaSourceFactory(recovering).also { it.setLoadErrorHandlingPolicy(app.ymusic.m3e.player.RateLimitPolicy()) })
             .setAudioAttributes(
                 AudioAttributes.Builder()

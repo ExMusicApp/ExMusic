@@ -41,9 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -183,7 +181,7 @@ fun RecognitionContent(onClose: () -> Unit, onOpenInApp: (RecResult) -> Unit, au
             )
             // История распознавания: все найденные раньше треки.
             IconButton(onClick = { showHistory = true }, modifier = Modifier.align(Alignment.CenterEnd)) {
-                Icon(painterResource(R.drawable.ms_history), contentDescription = "История распознавания")
+                Icon(painterResource(R.drawable.ms_history), contentDescription = AppLang.tr("История распознавания"))
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -303,14 +301,14 @@ fun RecognitionContent(onClose: () -> Unit, onOpenInApp: (RecResult) -> Unit, au
 @Composable
 private fun RecognitionHistoryPanel(onBack: () -> Unit, onOpen: (RecResult) -> Unit) {
     val items = RecognitionHistory.items
-    val fmt = remember { java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()) }
+    val fmt = remember(AppLang.code) { java.text.SimpleDateFormat("d MMM, HH:mm", AppLang.locale) }
     Column(
         // Высота плавно меняется, когда записи убирают или очищают историю: большое окно сжимается в маленькое.
         Modifier.fillMaxWidth().animateContentSize(spring(dampingRatio = 0.85f, stiffness = 380f)).verticalScroll(rememberScrollState())
             .navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = "Назад") }
+            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ms_arrow_back), contentDescription = AppLang.tr("Назад")) }
             Text(
                 "История распознавания", style = MaterialTheme.typography.titleLargeEmphasized,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -356,7 +354,7 @@ private fun RecognitionHistoryRow(h: RecHistoryItem, time: String, onOpen: (RecR
             Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = { RecognitionHistory.remove(h) }) {
-            Icon(painterResource(R.drawable.ms_close), contentDescription = "Убрать из истории")
+            Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Убрать из истории"))
         }
     }
 }

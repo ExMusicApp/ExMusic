@@ -256,6 +256,9 @@ private fun lxNewExec() = ScheduledThreadPoolExecutor(
 /** Сторож: отдельный поток, который следит, что скрипт не завис там, куда не дотягивается счётчик инструкций. */
 private val luaWatch = ScheduledThreadPoolExecutor(1, ThreadFactory { r -> Thread(r, "lua-watchdog").apply { isDaemon = true } })
 @Volatile private var lxWatchStarted = false
+private var lxLastTick = 0L
+/** Сколько раз плагин зависал за этот запуск приложения: после первого раза он перезапускается, после второго выключается. */
+private val lxHangs = ConcurrentHashMap<String, Int>()
 @Volatile private var luaActive: LuaInst? = null
 
 @Volatile private var lxCtx: Context? = null
@@ -342,6 +345,14 @@ private fun lxStartWatchdog() {
  * запускаются заново на новом потоке.
  */
 private fun lxWatchdogCheck() {
+    val now = System.nanoTime()
+    val gap = if (lxLastTick == 0L) 0L else now - lxLastTick
+    lxLastTick = now
+    // Сам сторож опоздал: процесс был заморожен системой или встал на сборке мусора. Скрипт в этом не виноват.
+    if (gap > 3_000_000_000L) {
+        luaActive?.let { it.deadline = now + LX_BUDGET_MS * 1_000_000L }
+        return
+    }
     val inst = luaActive ?: return
     if (inst.stopped || inst.inBlocking) return
     if (System.nanoTime() <= inst.deadline + LX_HANG_GRACE_MS * 1_000_000L) return
@@ -362,9 +373,15 @@ private fun lxWatchdogCheck() {
         p.uiEntries.clear()
         p.uiPages.clear()
         PluginSystem.dropUi(p.id)
-        p.luaStatus = "Остановлен: скрипт завис"
-        PluginSystem.setPluginEnabled(p, false) // заодно перезапустит остальные плагины через sync()
-        lxBridge?.toast("Плагин «${p.manifest.name}» завис и выключен")
+        if (lxHangs.merge(p.id, 1, Int::plus) == 1) {
+            // Разовый сбой (обычно нехватка памяти при запуске): не выключаем, а пробуем ещё раз.
+            p.luaStatus = "Перезапуск после зависания"
+            luaMain.postDelayed({ LuaPlugins.sync() }, 5000L)
+        } else {
+            p.luaStatus = "Остановлен: скрипт завис"
+            PluginSystem.setPluginEnabled(p, false) // заодно перезапустит остальные плагины через sync()
+            lxBridge?.toast("Плагин «${p.manifest.name}» завис и выключен")
+        }
     }
 }
 
@@ -1184,6 +1201,8 @@ private class LuaInst(val plugin: InstalledPlugin) {
         // Лимит времени: хук на каждые LX_HOOK_STEP инструкций. После установки debug убирается из окружения.
         g.set("__hook", object : VarArgFunction() {
             override fun invoke(args: Varargs): Varargs {
+                // Брошенный сторожем поток должен завершиться, иначе он работает дальше и держит память.
+                if (stopped) throw LuaTimeout("плагин уже остановлен")
                 if (System.nanoTime() > deadline) throw LuaTimeout("скрипт работает дольше ${LX_BUDGET_MS / 1000} с")
                 if (lxUsedHeap() - memStart > LX_MAX_HEAP_GROWTH) throw LuaTimeout("скрипт занял слишком много памяти")
                 return LuaValue.NONE
@@ -1825,57 +1844,111 @@ private class LuaInst(val plugin: InstalledPlugin) {
             r.set("virtual", LuaValue.valueOf(m.virtual))
             return r
         }
+        // Обложка из каталога: только аватарки Яндекса или объявленные серверы плагина, чтобы не следить за пользователем.
+        fun coverOf(v: LuaValue): String? {
+            val s = v.optjstring("")?.trim().orEmpty()
+            if (s.isEmpty() || s.length > LX_MAX_STREAM_URL) return null
+            val host = s.removePrefix("https://").substringBefore('/')
+            return s.takeIf { !s.startsWith("http://") && (host == "avatars.yandex.net" || host in hosts) }
+        }
+        fun idList(v: LuaValue, max: Int): List<String> = if (!v.istable()) emptyList() else
+            (1..minOf(v.length(), max)).mapNotNull { i ->
+                v.get(i).optjstring("")?.takeIf { s -> s.isNotEmpty() && s.length <= 20 && s.all { it in '0'..'9' } }
+            }
+        fun textOf(v: LuaValue): String = lxClean(v.optjstring("") ?: "", 200)
+        fun intOf(v: LuaValue, def: Int): Int = if (v.isnumber()) v.toint() else def
         val st = LuaTable()
         // streams.set_sources({ ["123"] = "https://…", ["456"] = { "https://…", "https://…" } }) — заменяет ВСЮ таблицу ссылок плагина.
         // Возвращает число принятых треков. Ссылок на трек — до 3, по порядку предпочтения.
         st.fn("set_sources") { a ->
             declared("streams.set_sources")
-            val t = a.checktable(1)
-            val out = HashMap<String, List<String>>()
-            var e = t.next(LuaValue.NIL)
-            while (!e.arg1().isnil()) {
-                if (out.size >= PluginStreams.MAX_IDS) throw LuaError("streams.set_sources: не больше ${PluginStreams.MAX_IDS} треков")
-                val key = lxStreamId(e.arg1(), "streams.set_sources")
-                val v = e.arg(2)
-                val urls = ArrayList<String>()
-                if (v.type() == LuaValue.TSTRING) urls += lxStreamUrl(v.tojstring(), hosts, "streams.set_sources")
-                else if (v.istable()) {
-                    for (i in 1..minOf(v.length(), PluginStreams.MAX_URLS_PER_ID)) {
-                        val u = v.get(i)
-                        if (u.type() == LuaValue.TSTRING) urls += lxStreamUrl(u.tojstring(), hosts, "streams.set_sources")
-                    }
-                } else throw LuaError("streams.set_sources: для трека $key нужна ссылка или список ссылок")
-                if (urls.isNotEmpty()) out[key] = urls.distinct()
-                e = t.next(e.arg1())
+            // Это работа самого приложения: на слабой памяти она долгая и зависанием скрипта не считается.
+            blocking {
+                val t = a.checktable(1)
+                val out = HashMap<String, List<String>>()
+                var e = t.next(LuaValue.NIL)
+                while (!e.arg1().isnil()) {
+                    if (out.size >= PluginStreams.MAX_IDS) throw LuaError("streams.set_sources: не больше ${PluginStreams.MAX_IDS} треков")
+                    val key = lxStreamId(e.arg1(), "streams.set_sources")
+                    val v = e.arg(2)
+                    val urls = ArrayList<String>()
+                    if (v.type() == LuaValue.TSTRING) urls += lxStreamUrl(v.tojstring(), hosts, "streams.set_sources")
+                    else if (v.istable()) {
+                        for (i in 1..minOf(v.length(), PluginStreams.MAX_URLS_PER_ID)) {
+                            val u = v.get(i)
+                            if (u.type() == LuaValue.TSTRING) urls += lxStreamUrl(u.tojstring(), hosts, "streams.set_sources")
+                        }
+                    } else throw LuaError("streams.set_sources: для трека $key нужна ссылка или список ссылок")
+                    if (urls.isNotEmpty()) out[key] = urls.distinct()
+                    e = t.next(e.arg1())
+                }
+                PluginStreams.update(id) { it.copy(sources = out) }
+                LuaValue.valueOf(out.size)
             }
-            PluginStreams.update(id) { it.copy(sources = out) }
-            LuaValue.valueOf(out.size)
         }
         // streams.set_tracks({ { id = "123", title = "…", artists = "…", duration_ms = 200000, virtual = false }, … }) — каталог для поиска.
         // virtual = true: такого трека нет у сервиса, штатный запрос не делается. Заменяет весь каталог плагина.
         st.fn("set_tracks") { a ->
             declared("streams.set_tracks")
-            val t = a.checktable(1)
-            val n = t.length()
-            if (n > PluginStreams.MAX_IDS) throw LuaError("streams.set_tracks: не больше ${PluginStreams.MAX_IDS} треков")
-            val metas = ArrayList<PluginTrackMeta>(n)
-            val seen = HashSet<String>()
-            for (i in 1..n) {
-                val e = t.get(i)
-                if (!e.istable()) continue
-                val tid = lxStreamId(e.get("id"), "streams.set_tracks")
-                if (!seen.add(tid)) continue
-                val dur = e.get("duration_ms")
-                metas += PluginTrackMeta(
-                    id = tid,
-                    title = lxClean(e.get("title").optjstring("") ?: "", 200),
-                    artists = lxClean(e.get("artists").optjstring("") ?: "", 200),
-                    durationMs = if (dur.isnumber()) dur.tolong().coerceIn(0L, 86_400_000L) else 0L,
-                    virtual = e.get("virtual").toboolean(),
-                )
+            // Это работа самого приложения: на слабой памяти она долгая и зависанием скрипта не считается.
+            blocking {
+                val t = a.checktable(1)
+                val n = t.length()
+                if (n > PluginStreams.MAX_IDS) throw LuaError("streams.set_tracks: не больше ${PluginStreams.MAX_IDS} треков")
+                val metas = ArrayList<PluginTrackMeta>(n)
+                val seen = HashSet<String>()
+                for (i in 1..n) {
+                    val e = t.get(i)
+                    if (!e.istable()) continue
+                    val tid = lxStreamId(e.get("id"), "streams.set_tracks")
+                    if (!seen.add(tid)) continue
+                    val dur = e.get("duration_ms")
+                    metas += PluginTrackMeta(
+                        id = tid,
+                        title = lxClean(e.get("title").optjstring("") ?: "", 200),
+                        artists = lxClean(e.get("artists").optjstring("") ?: "", 200),
+                        durationMs = if (dur.isnumber()) dur.tolong().coerceIn(0L, 86_400_000L) else 0L,
+                        virtual = e.get("virtual").toboolean(),
+                        albumId = e.get("album_id").optjstring("")?.takeIf { s -> s.isNotEmpty() && s.length <= 20 && s.all { it in '0'..'9' } },
+                        albumTitle = textOf(e.get("album")).ifEmpty { null },
+                        cover = coverOf(e.get("cover")),
+                        artistIds = idList(e.get("artist_ids"), 20),
+                        insert = e.get("insert").toboolean(),
+                        index = intOf(e.get("index"), -1),
+                    )
+                }
+                PluginStreams.update(id) { it.copy(tracks = metas, byId = metas.associateBy { m -> m.id }) }
+                LuaValue.valueOf(metas.size)
             }
-            PluginStreams.update(id) { it.copy(tracks = metas, byId = metas.associateBy { m -> m.id }) }
-            LuaValue.valueOf(metas.size)
+        }
+        // streams.set_albums({ { id = "1", title = "…", tracks = { "123", "456" }, artist_ids = { "7" }, insert = false }, … })
+        // Полные треклисты: по ним возвращаются удалённые треки. Заменяет все альбомы плагина.
+        st.fn("set_albums") { a ->
+            declared("streams.set_albums")
+            blocking {
+                val t = a.checktable(1)
+                val n = t.length()
+                if (n > PluginStreams.MAX_IDS) throw LuaError("streams.set_albums: не больше ${PluginStreams.MAX_IDS} альбомов")
+                val albums = LinkedHashMap<String, PluginAlbumMeta>()
+                for (i in 1..n) {
+                    val e = t.get(i)
+                    if (!e.istable()) continue
+                    val aid = lxStreamId(e.get("id"), "streams.set_albums")
+                    albums[aid] = PluginAlbumMeta(
+                        id = aid,
+                        title = textOf(e.get("title")),
+                        artists = textOf(e.get("artists")),
+                        artistIds = idList(e.get("artist_ids"), 20),
+                        cover = coverOf(e.get("cover")),
+                        year = intOf(e.get("year"), 0),
+                        trackIds = idList(e.get("tracks"), 500),
+                        insert = e.get("insert").toboolean(),
+                        index = intOf(e.get("index"), -1),
+                    )
+                }
+                PluginStreams.update(id) { it.copy(albums = albums) }
+                LuaValue.valueOf(albums.size)
+            }
         }
         // streams.set_mode("replace" | "fallback" | "off"): заменять штатный звук / только если штатного нет / ничего не делать.
         st.fn("set_mode") { a ->

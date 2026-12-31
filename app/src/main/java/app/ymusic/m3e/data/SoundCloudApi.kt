@@ -666,7 +666,7 @@ class SoundCloudApi(private val tokens: TokenStore) : MusicApi {
     }
 
     /** Похожие треки (рекомендации SoundCloud по треку). */
-    private fun related(trackId: String): List<Track> {
+    internal fun related(trackId: String): List<Track> {
         if (!ScIds.isSc(trackId) && !trackId.all { it.isDigit() }) return emptyList()
         return runCatching { paged("$API/tracks/${ScIds.raw(trackId)}/related?limit=50&linked_partitioning=true", false, 50) { toTrack(it) } }
             .getOrDefault(emptyList()).fullOnly()
@@ -679,6 +679,17 @@ class SoundCloudApi(private val tokens: TokenStore) : MusicApi {
      */
     private fun defaultWave(after: String?): List<Track> {
         val src = ScWaveSources.enabled
+        val picked = WaveArtists.list(Provider.SOUNDCLOUD)
+        if (picked.isNotEmpty()) {
+            val own = picked.shuffled().take(6).flatMap { a ->
+                runCatching { artistAllTracks(a.id) }.getOrDefault(emptyList()).fullOnly().shuffled().take(7)
+            }
+            val similar = own.shuffled().take(4).flatMap { related(it.id).shuffled().take(5) }
+            val likes = if (!WaveArtists.strict && ScWaveSource.Likes in src)
+                runCatching { likedTracks("", 100) }.getOrDefault(emptyList()).shuffled().take(10) else emptyList()
+            val wave = WaveArtists.mix(own, similar, likes)
+            if (wave.isNotEmpty()) return wave
+        }
         if (after != null && ScIds.isSc(after) && ScWaveSource.Related in src) {
             val r = related(after)
             if (r.isNotEmpty()) return r.shuffled()

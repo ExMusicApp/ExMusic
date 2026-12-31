@@ -2,8 +2,13 @@
 
 package app.ymusic.m3e.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.drawWithContent
 import android.app.Activity
 import android.os.Build
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
@@ -27,6 +32,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +44,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.layout.ContentScale
 import app.ymusic.m3e.R
 
 private val FallbackLight = lightColorScheme(primary = Color(0xFF6B4EFF), secondary = Color(0xFFFF6B6B))
@@ -110,6 +121,13 @@ val GoogleSansCode = FontFamily(
     Font(R.font.google_sans_code_medium, FontWeight.Medium),
 )
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun inter(w: FontWeight) = Font(R.font.inter, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(
+    androidx.compose.ui.text.font.FontVariation.weight(w.weight),
+))
+
+val InterFont = FontFamily(inter(FontWeight.Normal), inter(FontWeight.Medium), inter(FontWeight.SemiBold), inter(FontWeight.Bold))
+
 private val BaseTypography = Typography()
 
 /** Набор стилей Material 3 (включая Expressive) с подстановкой нужного семейства шрифтов. */
@@ -147,14 +165,21 @@ private fun typographyWith(f: FontFamily): Typography = Typography(
     labelSmallEmphasized = BaseTypography.labelSmallEmphasized.copy(fontFamily = f),
 )
 
+/** Заголовки в Glass чуть легче жирного. У Google Sans нет SemiBold (подставился бы Bold), поэтому там Medium. */
+internal fun appleHeavy() = if (ThemeSettings.fontMode == FontMode.GoogleSans) FontWeight.Medium else FontWeight.SemiBold
+
 private val SystemTypography = typographyWith(FontFamily.Default)
 private val GoogleSansTypography = typographyWith(GoogleSans)
+private val InterTypography = typographyWith(InterFont)
 
 @Composable
 fun YMusicTheme(content: @Composable () -> Unit) {
     // Плагин темы (Lua), если он включён, задаёт цвет акцента поверх выбранного.
-    val accent = app.ymusic.m3e.data.PluginSystem.themeAccent ?: ThemeSettings.accent
-    val dark = when (ThemeSettings.mode) {
+    val accent = if (StyleSettings.liquid) 0xFFFA2D48.toInt() else app.ymusic.m3e.data.PluginSystem.themeAccent ?: ThemeSettings.accent
+        // Glass без своего акцента — розово-красный на нейтральном фоне.
+        ?: if (StyleSettings.metro && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 0xFF0078D7.toInt() else null
+    val mirage = StyleSettings.mirage
+    val dark = mirage || when (ThemeSettings.mode) {
         ThemeMode.System -> isSystemInDarkTheme()
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
@@ -168,10 +193,29 @@ fun YMusicTheme(content: @Composable () -> Unit) {
         else -> FallbackLight
     }
     // Свои цвета частей схемы (дополнительный, контрастный, фон) — поверх основной схемы.
-    val slots = ThemeSettings.slotColors
-    val tinted = if (slots.isEmpty()) baseScheme else baseScheme.withSlots(slots, dark)
+    val slots = if (StyleSettings.liquid) emptyMap() else ThemeSettings.slotColors
+    val colored = if (slots.isEmpty()) baseScheme else baseScheme.withSlots(slots, dark)
+    // Glass: нейтральные поверхности (белые / почти чёрные), цвет остаётся только у акцентов. Свой «Фон» важнее.
+    val tinted = if (StyleSettings.liquid && AccentSlot.Surface !in slots) colored.neutralSurfaces(dark)
+        else if (StyleSettings.metro) colored.metro(accent ?: 0xFFFFCC00.toInt(), dark, AccentSlot.Surface !in slots) else colored
+    // Apple Music: фирменный красный как есть, без пересчёта в тона Material.
+    val appleTinted = if (StyleSettings.liquid) tinted.copy(primary = Color(0xFFFA2D48), onPrimary = Color.White) else tinted
     // AMOLED: только в тёмной теме — фон и поверхности чисто чёрные, акцентные цвета остаются как были.
-    val scheme = if (dark && (ThemeSettings.amoled || app.ymusic.m3e.data.PluginSystem.themeAmoled)) tinted.toAmoled() else tinted
+    // «Мираж» — своя тёплая палитра: выбранные акценты и AMOLED к нему не применяются.
+    val black = ThemeSettings.amoled || app.ymusic.m3e.data.PluginSystem.themeAmoled
+    val scheme = if (mirage) MirageScheme.let { if (slots.isEmpty()) it else it.withSlots(slots, true) }.let { if (black) it.toAmoled() else it }
+        else if (dark && (ThemeSettings.amoled || app.ymusic.m3e.data.PluginSystem.themeAmoled)) appleTinted.toAmoled() else appleTinted
+    val alpha = ThemeStyle.surfaceAlpha
+    // Прозрачными делаем только карточки и панели: страницы и диалоги остаются сплошными, иначе просвечивают друг сквозь друга.
+    val text = ThemeStyle.color("text")
+    val panels = if (alpha == 1f) scheme else scheme.copy(
+        surfaceContainerLow = scheme.surfaceContainerLow.copy(alpha = alpha),
+        surfaceContainer = scheme.surfaceContainer.copy(alpha = alpha),
+        surfaceContainerHighest = scheme.surfaceContainerHighest.copy(alpha = alpha),
+    )
+    val styled = if (text == null) panels else panels.copy(
+        onBackground = text, onSurface = text, onSurfaceVariant = text.copy(alpha = 0.75f),
+    )
     // Иконки статус-бара и панели навигации должны соответствовать выбранной теме, а не системной.
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -185,11 +229,25 @@ fun YMusicTheme(content: @Composable () -> Unit) {
     // Шрифт: системный / Google Sans / пользовательский файл (при проблемах с файлом — системный).
     val customFont = ThemeSettings.customFont
     val customTypography = remember(customFont) { customFont?.let { typographyWith(it) } }
-    val typography = when (ThemeSettings.fontMode) {
+    val base = when (ThemeSettings.fontMode) {
+        FontMode.Inter -> InterTypography
         FontMode.System -> SystemTypography
         FontMode.GoogleSans -> GoogleSansTypography
         FontMode.File -> customTypography ?: SystemTypography
     }
+    // Metro: крупные заголовки тонким начертанием, как в Windows.
+    val bold = appleHeavy()
+    val typography = if (StyleSettings.liquid) base.copy(
+        headlineLarge = base.headlineLarge.copy(fontWeight = bold),
+        headlineMedium = base.headlineMedium.copy(fontWeight = bold),
+        headlineSmall = base.headlineSmall.copy(fontWeight = bold),
+        titleLarge = base.titleLarge.copy(fontWeight = bold),
+    ) else if (!StyleSettings.metro) base else base.copy(
+        headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.Bold),
+        headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold),
+        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold),
+        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold),
+    )
     // Material 3 Expressive: выразительная схема движения (пружины) для всех компонентов.
     // Размер интерфейса (Настройки → Внешний вид): масштабируем плотность — вместе с ней растут и dp, и sp.
     val baseDensity = LocalDensity.current
@@ -197,13 +255,73 @@ fun YMusicTheme(content: @Composable () -> Unit) {
     val density = remember(baseDensity, uiScale) { Density(baseDensity.density * uiScale, baseDensity.fontScale) }
     CompositionLocalProvider(LocalDensity provides density) {
         MaterialExpressiveTheme(
-            colorScheme = scheme,
-            motionScheme = MotionScheme.expressive(),
+            colorScheme = styled,
+            motionScheme = if (StyleSettings.flat) MotionScheme.standard() else MotionScheme.expressive(),
             shapes = remember(ThemeSettings.iconShape) { expressiveShapes(ThemeSettings.iconShape) },
             typography = typography,
-            content = content,
+            content = {
+                // Без этого полупрозрачные Surface наследуют чёрный цвет по умолчанию — чёрный текст на тёмной теме.
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides styled.onBackground,
+                ) { ThemeSurface(content) }
+            },
         )
     }
+}
+
+@Composable
+private fun ThemeSurface(content: @Composable () -> Unit) {
+    val path = ThemeSettings.backgroundPath
+    val bitmap = remember(path) { path?.let { runCatching { BitmapFactory.decodeFile(it)?.asImageBitmap() }.getOrNull() } }
+    val brush = themeGradient()
+    val strength = ThemeStyle.gradient
+    Box(
+        Modifier.fillMaxSize()
+            .drawWithContent { drawContent(); if (strength > 0f) drawRect(brush, alpha = strength) }
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = ThemeStyle.screenPadding.dp),
+    ) {
+        if (bitmap != null) ThemePhoto(bitmap, Modifier.matchParentSize())
+        StyleFeedback(content)
+    }
+}
+/** Metro: чистый акцент на плитках и кнопках, чёрный или белый фон, серые поверхности. */
+private fun ColorScheme.metro(accent: Int, dark: Boolean, neutral: Boolean): ColorScheme {
+    val a = Color(accent)
+    val on = if (android.graphics.Color.luminance(accent) > 0.45f) Color.Black else Color.White
+    // Плитки различаются: акцент на кнопках, его тёмный оттенок и соседний тон — на блоках.
+    val deep = lerp(a, Color.Black, if (dark) 0.4f else 0.2f)
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(accent, it) }
+    val side = Color.hsv((hsv[0] + 45f) % 360f, hsv[1].coerceAtMost(0.7f), if (dark) 0.45f else 0.6f)
+    val cs = copy(
+        primary = a, onPrimary = on, primaryContainer = deep, onPrimaryContainer = Color.White,
+        tertiaryContainer = side, onTertiaryContainer = Color.White,
+        secondaryContainer = if (dark) Color(0xFF383838) else Color(0xFFE6E6E6),
+        onSecondaryContainer = if (dark) Color.White else Color.Black,
+    )
+    if (!neutral) return cs
+    fun g(d: Long, l: Long) = Color(if (dark) d else l)
+    val bg = g(0xFF181818, 0xFFFFFFFF)
+    val text = g(0xFFFFFFFF, 0xFF000000)
+    return cs.copy(
+        background = bg, surface = bg, onBackground = text, onSurface = text,
+        onSurfaceVariant = g(0xFF999999, 0xFF666666),
+        surfaceContainerLowest = bg, surfaceContainerLow = g(0xFF212121, 0xFFF2F2F2),
+        surfaceContainer = g(0xFF222222, 0xFFF2F2F2), surfaceContainerHigh = g(0xFF383838, 0xFFE6E6E6),
+        surfaceContainerHighest = g(0xFF424242, 0xFFCCCCCC),
+    )
+}
+
+private fun ColorScheme.neutralSurfaces(dark: Boolean): ColorScheme {
+    fun g(d: Long, l: Long) = Color(if (dark) d else l)
+    val bg = g(0xFF000000, 0xFFFFFFFF)
+    return copy(
+        background = bg, surface = bg, onBackground = g(0xFFF5F5F7, 0xFF000000), onSurface = g(0xFFF5F5F7, 0xFF000000),
+        onSurfaceVariant = g(0xFF98989F, 0xFF8A8A8E),
+        surfaceContainerLowest = g(0xFF0A0A0B, 0xFFFFFFFF), surfaceContainerLow = g(0xFF121214, 0xFFF7F7F9),
+        surfaceContainer = g(0xFF1C1C1E, 0xFFF2F2F5), surfaceContainerHigh = g(0xFF2C2C2E, 0xFFECECF0),
+        surfaceContainerHighest = g(0xFF3A3A3C, 0xFFE5E5EA),
+    )
 }
 
 /**

@@ -12,7 +12,7 @@ class RecognizeTileService : TileService() {
     override fun onStartListening() {
         qsTile?.let {
             it.state = Tile.STATE_INACTIVE
-            it.label = "Распознать музыку"
+            it.label = app.ymusic.m3e.ui.AppLang.tr("Распознать музыку")
             if (Build.VERSION.SDK_INT >= 29) it.subtitle = "ExMusic"
             it.updateTile()
         }

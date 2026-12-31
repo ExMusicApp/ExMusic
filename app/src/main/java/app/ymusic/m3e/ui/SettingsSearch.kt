@@ -37,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -163,8 +162,7 @@ internal object SettingsSearch {
             SettingsEntry("Режим обхода", "Выключен, встроенный или свой прокси", "ScProxy", "Режим"),
             SettingsEntry("Встроенный обход", "DNS-over-HTTPS и дробление TLS против DPI", "ScProxy", "Встроенный обход", "doh"),
             SettingsEntry("Свой прокси", "HTTP или SOCKS5, логин и пароль, вставить ссылкой", "ScProxy", "Свой прокси", "socks5 telegram"),
-            SettingsEntry("Подобрать стратегии ByeByeDPI", "Перебор стратегий ByeByeDPI на живых запросах к SoundCloud и вставка найденной в него", "ScProxy", "ByeByeDPI", "подбор стратегия подобрать"),
-            SettingsEntry("ByeByeDPI", "SoundCloud через приложение ByeByeDPI (SOCKS5 127.0.0.1:1080)", "ScProxy", "ByeByeDPI", "byedpi dpi"),
+            SettingsEntry("Подобрать стратегию обхода", "Проверка приёмов zapret на адресах SoundCloud", "ScProxy", "Встроенный обход", "zapret запрет подбор стратегия dpi"),
             SettingsEntry("Проверить соединение", "Проверка доступа к SoundCloud", "ScProxy", "Проверка"),
         )
     }
@@ -177,7 +175,7 @@ internal object SettingsSearch {
         if (tokens.isEmpty()) return emptyList()
         return index().mapNotNull { e ->
             val title = norm(e.title) + " " + norm(AppLang.tr(e.title))
-            val rest = listOf(e.desc, e.section).joinToString(" ") { norm(it) + " " + norm(AppLang.tr(it)) } + " " + norm(e.keywords) +
+            val rest = listOf(e.desc, e.section).joinToString(" ") { norm(it) + " " + norm(AppLang.tr(it)) } + " " + norm(e.keywords) + " " + norm(AppLang.tr(e.keywords)) +
                 " " + (pageTitle(e.page)?.let { norm(it) + " " + norm(AppLang.tr(it)) } ?: "")
             val hay = "$title $rest"
             if (!tokens.all { hay.contains(it) }) null
@@ -282,7 +280,7 @@ internal fun SettingsSearchField(query: String, onSearch: () -> Unit = {}, onCha
         placeholder = { Text("Поиск по настройкам") },
         leadingIcon = { Icon(painterResource(R.drawable.ms_search), null) },
         trailingIcon = if (query.isNotEmpty()) ({
-            IconButton(onClick = { onChange("") }) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Очистить") }
+            IconButton(onClick = { onChange("") }) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Очистить")) }
         }) else null,
         singleLine = true,
         shape = containerShape(28),

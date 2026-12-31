@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,6 +71,10 @@ import kotlin.math.abs
 internal fun SwipeBack(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** true — предыдущий экран не лежит под страницей (он заменит её на месте): уводить и гасить её нельзя. */
+    replaces: () -> Boolean = { false },
+    /** Закрыть фоном то, что лежит под страницей, пока идёт жест «на месте». */
+    coverBelow: Boolean = false,
     onBack: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -81,6 +86,10 @@ internal fun SwipeBack(
     var sign by remember { mutableFloatStateOf(1f) }
     var widthPx by remember { mutableFloatStateOf(0f) }
     val curBack by rememberUpdatedState(onBack)
+    val curReplaces by rememberUpdatedState(replaces)
+    // Режим запоминается в начале жеста: после onBack ответ replaces() уже другой.
+    var inPlace by remember { mutableStateOf(false) }
+    val coverColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val curEnabled by rememberUpdatedState(enabled)
     val density = LocalDensity.current
     val edgePx = with(density) { EDGE_DP.dp.toPx() }
@@ -107,6 +116,12 @@ internal fun SwipeBack(
         epoch[0] = epoch[0] + 1
         val my = epoch[0]
         sign = dir
+        if (inPlace) {
+            // Сразу меняем страницу (плавность даёт её собственная смена) и возвращаем обёртку в исходный размер.
+            curBack()
+            settleBack()
+            return my
+        }
         val d = animMs(CLOSE_MS)
         coroutineScope {
             launch { progress.animateTo(1f, tween(d, easing = EmphasizedDecelerate)) }
@@ -181,6 +196,7 @@ internal fun SwipeBack(
                                 // Только вправо и преимущественно по горизонтали; иначе это обычная прокрутка.
                                 if (dx > 0f && abs(dx) > abs(dy) * 1.3f) {
                                     dragging = true
+                                    inPlace = curReplaces()
                                     touching[0] = true
                                     epoch[0] = epoch[0] + 1
                                     sign = 1f
@@ -204,6 +220,7 @@ internal fun SwipeBack(
             .drawBehind {
                 // Предыдущий экран под страницей слегка затемнён: видно, что страница «приподнята» над ним.
                 val p = progress.value.coerceIn(0f, 1f)
+                if (inPlace && coverBelow && p > 0.001f) drawRect(coverColor)
                 val a = SCRIM_ALPHA * (p * 3f).coerceAtMost(1f) * (1f - exit.value)
                 if (a > 0.002f) drawRect(Color.Black.copy(alpha = a))
             },
@@ -214,15 +231,17 @@ internal fun SwipeBack(
                 .graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
                     val x = exit.value.coerceIn(0f, 1f)
-                    val s = 1f - MAX_SHRINK * p - EXIT_EXTRA_SHRINK * x
+                    val s = 1f - MAX_SHRINK * p * (1f - x)
                     scaleX = s
                     scaleY = s
                     // Смещение в сторону свайпа, но так, чтобы сжатая страница не вылезала за край (с отступом).
-                    val maxShift = (size.width * MAX_SHRINK / 2f - EDGE_MARGIN_DP.dp.toPx()).coerceAtLeast(0f)
-                    translationX = sign * (maxShift * p + size.width * EXIT_SLIDE * x)
+                    // Страница идёт за пальцем, а после отпускания уезжает за край целиком.
+                    val maxShift = if (inPlace) 0f else size.width * FOLLOW
+                    val follow = maxShift * p
+                    translationX = sign * (follow + (size.width - follow) * x)
                     val maxY = size.height * 0.05f
                     translationY = (dragY.value * 0.35f).coerceIn(-maxY, maxY)
-                    alpha = (1f - x).coerceIn(0f, 1f)
+                    alpha = (1f - x * x).coerceIn(0f, 1f)
                     val corner = CORNER_DP.dp.toPx() * (p * 4f).coerceAtMost(1f)
                     if (corner > 0.5f) {
                         shape = RoundedCornerShape(corner)
@@ -231,7 +250,7 @@ internal fun SwipeBack(
                     shadowElevation = SHADOW_DP.dp.toPx() * (p * 3f).coerceAtMost(1f)
                     // Motion blur при возврате и закрытии страницы: по скорости горизонтального сдвига (во время жеста пальцем
                     // скорость нулевая — размытия нет, оно появляется на анимации доводки / ухода).
-                    horizontalMotionBlur(maxShift * progress.velocity + size.width * EXIT_SLIDE * exit.velocity, maxPx = 36f)
+                    horizontalMotionBlur(if (inPlace) 0f else maxShift * progress.velocity + (size.width - follow) * exit.velocity, maxPx = 36f)
                 },
         ) { content() }
 
@@ -243,6 +262,7 @@ internal fun SwipeBack(
             var committed = false
             try {
                 epoch[0] = epoch[0] + 1
+                inPlace = curReplaces()
                 progress.stop(); exit.stop(); dragY.stop()
                 exit.snapTo(0f)
                 events.collect { e ->
@@ -311,13 +331,11 @@ private const val PAGE_SWAP_SCALE = 0.92f
 private const val EDGE_DP = 40
 
 /** На сколько сжимается страница к концу жеста (0.10 → до 90 % размера, как в Android 14+). */
-private const val MAX_SHRINK = 0.10f
+private const val MAX_SHRINK = 0.06f
 
-/** Дополнительное сжатие на фазе ухода. */
-private const val EXIT_EXTRA_SHRINK = 0.06f
+/** Доля ширины, на которую страница уходит за пальцем во время жеста. */
+private const val FOLLOW = 0.6f
 
-/** Отступ сжатой страницы от края экрана. */
-private const val EDGE_MARGIN_DP = 8
 
 /** Скругление углов страницы во время жеста. */
 private const val CORNER_DP = 28
@@ -328,11 +346,9 @@ private const val SHADOW_DP = 14
 /** Затемнение предыдущего экрана. */
 private const val SCRIM_ALPHA = 0.20f
 
-/** Насколько (в долях ширины) страница уезжает на фазе ухода. */
-private const val EXIT_SLIDE = 0.22f
 
 /** Длительность подтверждённого возврата (мс) при скорости анимации 1×. */
-private const val CLOSE_MS = 170
+private const val CLOSE_MS = 260
 
 /** Material 3 «emphasized decelerate»: быстрый старт и мягкое замедление в конце. */
 internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)

@@ -151,7 +151,7 @@ internal fun Modifier.dockBackdropStrip(
                             translate(0f, layerTop) { drawLayer(b.blur) }
                         }
                         drawRect(tint, Offset(0f, top), stripSize)
-                        drawRect(Color.White.copy(alpha = 0.06f), Offset(0f, top), stripSize) // матовая вуаль
+                        drawRect(Color.Transparent, Offset(0f, top), stripSize) // матовая вуаль
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Transparent, 1f to Color.Black,
@@ -168,7 +168,7 @@ internal fun Modifier.dockBackdropStrip(
                         translate(0f, layerTop) { drawLayer(b.blur) }
                     }
                     drawRect(tint, Offset(0f, top), stripSize)
-                    drawRect(Color.White.copy(alpha = 0.06f), Offset(0f, top), stripSize) // матовая вуаль
+                    drawRect(Color.Transparent, Offset(0f, top), stripSize) // матовая вуаль
                 }
             } else {
                 // Android 8–11: размытия слоя нет, поэтому почти сплошная подложка (с мягкой кромкой, если она нужна).
@@ -186,3 +186,77 @@ internal fun Modifier.dockBackdropStrip(
                 }
             }
         }
+
+/**
+ * Края экрана в стиле Apple Music (стиль Glass): сверху и снизу экран плавно размывается и затемняется
+ * (в тёмной теме) или высветляется (в светлой). Чем ближе к краю, тем сильнее — без видимой границы.
+ *
+ * Ставится в цепочке ПЕРЕД [dockBackdropSource]: берёт уже записанный им слой экрана.
+ * [bottom] — высота нижней панели, [statusBar] — высота строки состояния над экранной областью.
+ * [layers] — по два слоя на край: слабое размытие на всю полосу и сильное у самого края.
+ */
+internal fun Modifier.appleEdges(
+    b: DockBackdrop,
+    layers: List<GraphicsLayer>,
+    dark: Boolean,
+    bottom: Dp,
+    statusBar: Dp,
+): Modifier = this.drawWithContent {
+    drawContent()
+    val shade = if (dark) Color.Black else Color.White
+    val w = size.width
+    if (w <= 0f || size.height <= 0f) return@drawWithContent
+
+    fun edge(atTop: Boolean, height: Float, outside: Float, near: GraphicsLayer, far: GraphicsLayer) {
+        if (height <= 0f) return
+        val y0 = if (atTop) 0f else size.height - height
+        val inner = if (atTop) height else y0 // где эффект сходит на нет
+        val outer = if (atTop) 0f else size.height // край экрана
+        if (Build.VERSION.SDK_INT >= 31) {
+            // (слой, радиус, доля полосы от края)
+            listOf(Triple(far, 8.dp.toPx(), 1f), Triple(near, 22.dp.toPx(), 0.65f)).forEach { (layer, r, part) ->
+                val partH = height * part
+                val top = if (atTop) 0f else size.height - partH
+                val margin = r * 2f
+                val layerTop = if (atTop) 0f else top - margin
+                layer.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                layer.record(
+                    density = this,
+                    layoutDirection = layoutDirection,
+                    size = IntSize(w.roundToInt().coerceAtLeast(1), (partH + margin).roundToInt().coerceAtLeast(1)),
+                ) { translate(0f, -layerTop) { drawLayer(b.content) } }
+                drawIntoCanvas { canvas ->
+                    canvas.saveLayer(Rect(0f, top, w, top + partH), Paint())
+                    clipRect(0f, top, w, top + partH) {
+                        translate(0f, layerTop) { drawLayer(layer) }
+                        val from = if (atTop) partH else top
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent, 0.6f to Color.Black, 1f to Color.Black,
+                                startY = from, endY = outer,
+                            ),
+                            topLeft = Offset(0f, top), size = Size(w, partH), blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    canvas.restore()
+                }
+            }
+        }
+        // Затемнение / высветление. Без размытия (Android 11 и старше) оно плотнее, чтобы подписи читались.
+        val strength = if (Build.VERSION.SDK_INT >= 31) 0.62f else 0.85f
+        // Сверху плотность равна той, что под строкой состояния, чтобы не было стыка.
+        val peak = if (atTop) strength * 0.8f else strength
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to shade.copy(alpha = 0f), 0.5f to shade.copy(alpha = peak * 0.55f), 1f to shade.copy(alpha = peak),
+                startY = inner, endY = outer,
+            ),
+            topLeft = Offset(0f, y0), size = Size(w, height),
+        )
+        if (outside > 0f) drawRect(shade.copy(alpha = peak), Offset(0f, -outside), Size(w, outside))
+    }
+
+    edge(true, 28.dp.toPx(), statusBar.toPx(), layers[0], layers[1])
+    val bottomPx = bottom.toPx()
+    edge(false, if (bottomPx > 0f) bottomPx + 24.dp.toPx() else 0f, 0f, layers[2], layers[3])
+}

@@ -1,5 +1,6 @@
 package app.ymusic.m3e.data
 
+import app.ymusic.m3e.BuildConfig
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -20,8 +21,8 @@ class YandexMusicApi(
     override val caps = ApiCaps()
 
     private val base = "https://api.music.yandex.net"
-    private val FILE_INFO_SIGN_KEY = "kzqU4XhfCaY6B6JTHODeq5"
-    private val LYRICS_SIGN_KEY = "p93jhgh689SBReK6ghtw62"
+    private val FILE_INFO_SIGN_KEY = BuildConfig.YANDEX_FILE_SIGN_KEY.ifEmpty { "-" }
+    private val LYRICS_SIGN_KEY = BuildConfig.YANDEX_LYRICS_SIGN_KEY.ifEmpty { "-" }
     private val DESKTOP_CLIENT = "YandexMusicDesktopAppWindows/5.95.0"
 
     /** true, если get-file-info реально отдал полный/качественный поток — значит Плюс у аккаунта есть. */
@@ -165,7 +166,8 @@ class YandexMusicApi(
                 .getJSONArray("result")
             out += parseTracks(arr)
         }
-        return out
+        // Удалённые треки, про которые сервис промолчал, берутся из каталогов плагинов.
+        return PluginStreams.addMissing(keys.map { it.substringBefore(':') }, out)
     }
 
     override fun playlists(uid: String): List<PlaylistInfo> {
@@ -506,8 +508,8 @@ class YandexMusicApi(
             id = id,
             name = a.optString("name"),
             coverUri = artistCoverUri(a),
-            tracks = tracks,
-            albums = runCatching { artistAlbums(id) }.getOrDefault(emptyList()),
+            tracks = PluginStreams.restoreArtistTracks(id, tracks),
+            albums = PluginStreams.restoreArtistAlbums(id, runCatching { artistAlbums(id) }.getOrDefault(emptyList())),
             allCovers = artistAllCovers(res, a),
             monthlyListeners = (res.optJSONObject("stats") ?: a.optJSONObject("stats"))?.optLong("lastMonthListeners", 0L) ?: 0L,
             description = artistDescription(res, a),
@@ -569,7 +571,12 @@ class YandexMusicApi(
 
     /** Альбом с треками (все диски подряд). */
     override fun album(id: String): AlbumInfo {
-        val res = request("/albums/$id/with-tracks").getJSONObject("result")
+        val res = try {
+            request("/albums/$id/with-tracks").getJSONObject("result")
+        } catch (e: Exception) {
+            // Альбома у сервиса нет — возможно, он есть в каталоге плагина.
+            return PluginStreams.albumInfo(id) ?: throw e
+        }
         val base = parseAlbum(res).let { if (it.id.isBlank() || it.id == "null") it.copy(id = id) else it }
         val vols = res.optJSONArray("volumes")
         val arr = JSONArray()
@@ -580,7 +587,10 @@ class YandexMusicApi(
             }
         }
         val tracks = parseTracks(arr).map { t -> t.copy(albumId = t.albumId ?: id, albumTitle = t.albumTitle ?: base.title) }
-        return base.copy(tracks = tracks, trackCount = if (base.trackCount > 0) base.trackCount else tracks.size)
+        val full = PluginStreams.restoreAlbum(id, tracks)
+        val saved = if (base.title.isBlank()) PluginStreams.albumInfo(id) else null
+        if (saved != null) return saved
+        return base.copy(tracks = full, trackCount = maxOf(base.trackCount, full.size))
     }
 
     /** Альбомы артиста для «Новинок»: свежие первыми (по дате выхода, а если её нет — по году). */
@@ -777,7 +787,7 @@ class YandexMusicApi(
             if (total > 0 && out.size >= total) break
             page++
         }
-        return out.values.toList()
+        return PluginStreams.restoreArtistTracks(id, out.values.toList())
     }
 
     override fun searchArtists(query: String): List<ArtistInfo> {
@@ -812,12 +822,12 @@ class YandexMusicApi(
         val t = arr.optJSONObject(it) ?: return@mapNotNull null
         // Для аккаунта с Плюсом трек, доступный только премиум-пользователям, тоже годится.
         // Недоступный трек остаётся в списке, если плагин (Lua-API streams) умеет отдать его звук.
-        if (!t.optBoolean("available", true) && !t.optBoolean("availableForPremiumUsers", false) &&
-            !PluginStreams.has(t.opt("id")?.toString().orEmpty())) return@mapNotNull null
+        val unavailable = !t.optBoolean("available", true) && !t.optBoolean("availableForPremiumUsers", false)
+        if (unavailable && !PluginStreams.has(t.opt("id")?.toString().orEmpty())) return@mapNotNull null
         val artists = t.optJSONArray("artists")?.let { a ->
             (0 until a.length()).joinToString(", ") { i -> a.getJSONObject(i).optString("name") }
         }.orEmpty()
-        Track(
+        val parsed = Track(
             id = t.get("id").toString(),
             albumId = t.optJSONArray("albums")?.optJSONObject(0)?.get("id")?.toString(),
             title = t.optString("title"),
@@ -835,6 +845,7 @@ class YandexMusicApi(
             genre = t.optJSONArray("albums")?.optJSONObject(0)?.optString("genre")?.takeIf { s -> s.isNotBlank() },
             version = t.optString("version").takeIf { s -> s.isNotBlank() && s != "null" },
         )
+        PluginStreams.complete(parsed, unavailable)
     }
 
     /** Имена из массива строк или объектов {name}, либо из одной строки. */

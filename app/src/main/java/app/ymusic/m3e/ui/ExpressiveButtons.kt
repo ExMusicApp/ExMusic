@@ -2,6 +2,8 @@
 
 package app.ymusic.m3e.ui
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -99,7 +101,7 @@ internal fun CornerBasedShape.morphed(f: Float, pressed: Dp): CornerBasedShape {
 }
 
 private fun Shape.pressMorph(press: PressState, pressed: Dp): Shape =
-    (this as? CornerBasedShape)?.morphed(press.fraction.value, pressed) ?: this
+    if (StyleSettings.metro) androidx.compose.ui.graphics.RectangleShape else if (StyleSettings.liquid) this else (this as? CornerBasedShape)?.morphed(press.fraction.value, pressed) ?: this
 
 // ---------- Группа кнопок: нажатая кнопка расширяется, соседние уступают место ----------
 
@@ -126,7 +128,7 @@ internal fun RowScope.groupWeight(
         animationSpec = pressSpring(),
         label = "groupWeight",
     )
-    return Modifier.weight(w.coerceAtLeast(0.2f))
+    return Modifier.weight(if (StyleSettings.flat) 1f else w.coerceAtLeast(0.2f))
 }
 
 // ---------- Кнопки ----------
@@ -147,11 +149,12 @@ internal fun Button(
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     androidx.compose.material3.Button(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier.pressScale(press, pressAmount),
+        modifier = modifier.themeButtonSize().pressScale(press, pressAmount),
         enabled = enabled,
         shape = shape.pressMorph(press, 12.dp),
         colors = colors,
-        contentPadding = contentPadding,
+        border = if (StyleSettings.liquid) GlassBorder else null,
+        contentPadding = contentPadding.themed(),
         interactionSource = press.source,
         content = content,
     )
@@ -173,11 +176,12 @@ internal fun FilledTonalButton(
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     androidx.compose.material3.FilledTonalButton(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier.pressScale(press, pressAmount),
+        modifier = modifier.themeButtonSize().pressScale(press, pressAmount),
         enabled = enabled,
         shape = shape.pressMorph(press, 12.dp),
         colors = colors,
-        contentPadding = contentPadding,
+        border = if (StyleSettings.liquid) GlassBorder else null,
+        contentPadding = contentPadding.themed(),
         interactionSource = press.source,
         content = content,
     )
@@ -199,11 +203,12 @@ internal fun OutlinedButton(
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     androidx.compose.material3.OutlinedButton(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier.pressScale(press, pressAmount),
+        modifier = modifier.themeButtonSize().pressScale(press, pressAmount),
         enabled = enabled,
         shape = shape.pressMorph(press, 12.dp),
         colors = colors,
-        contentPadding = contentPadding,
+        border = if (StyleSettings.liquid) GlassBorder else ButtonDefaults.outlinedButtonBorder(enabled),
+        contentPadding = contentPadding.themed(),
         interactionSource = press.source,
         content = content,
     )
@@ -224,11 +229,11 @@ internal fun TextButton(
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     androidx.compose.material3.TextButton(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier,
+        modifier = modifier.themeButtonSize(),
         enabled = enabled,
         shape = shape.pressMorph(press, 12.dp),
         colors = colors,
-        contentPadding = contentPadding,
+        contentPadding = contentPadding.themed(),
         interactionSource = press.source,
         content = content,
     )
@@ -245,13 +250,19 @@ internal fun IconButton(
     interactionSource: MutableInteractionSource? = null,
     haptic: HapticKind? = HapticKind.Tick,
     hint: String? = null,
+    glow: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     val tip = rememberButtonHint()
+    val halo = androidx.compose.material3.LocalContentColor.current
     androidx.compose.material3.IconButton(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier.pressScale(press, 0.14f).hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
+        modifier = modifier.pressScale(press, if (StyleSettings.liquid) 0.2f else 0.14f)
+            .drawBehind {
+                val f = press.fraction.value.coerceIn(0f, 1f)
+                if (glow && StyleSettings.liquid && f > 0f) drawCircle(halo.copy(alpha = 0.14f * f), radius = size.minDimension * (0.45f + 0.15f * f))
+            }.hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
         enabled = enabled,
         colors = colors,
         interactionSource = press.source,
@@ -272,6 +283,13 @@ internal fun FilledIconButton(
 ) {
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     val tip = rememberButtonHint()
+    if (StyleSettings.liquid) {
+        GlassIconButton(
+            withHaptic(haptic, onClick), modifier.pressScale(press, 0.08f).hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
+            enabled, colors, press.source,
+        ) { HintContent(tip, hint, content) }
+        return
+    }
     androidx.compose.material3.FilledIconButton(
         onClick = withHaptic(haptic, onClick),
         modifier = modifier.hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
@@ -296,6 +314,13 @@ internal fun FilledTonalIconButton(
 ) {
     val press = rememberPress(enabled, interactionSource, hold = haptic != null)
     val tip = rememberButtonHint()
+    if (StyleSettings.liquid) {
+        GlassIconButton(
+            withHaptic(haptic, onClick), modifier.pressScale(press, 0.08f).hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
+            enabled, colors, press.source,
+        ) { HintContent(tip, hint, content) }
+        return
+    }
     androidx.compose.material3.FilledTonalIconButton(
         onClick = withHaptic(haptic, onClick),
         modifier = modifier.hintOnLongPress(tip.state, NavSettings.hints, LocalHoldHaptics.current),
@@ -355,7 +380,7 @@ internal fun FloatingActionButton(
     val press = rememberPress(true, interactionSource, hold = haptic != null)
     androidx.compose.material3.FloatingActionButton(
         onClick = withHaptic(haptic, onClick),
-        modifier = modifier,
+        modifier = modifier.liquidPane(shape),
         shape = shape.pressMorph(press, 12.dp),
         interactionSource = press.source,
         content = content,
@@ -402,6 +427,8 @@ internal fun FilterChip(
         label = label,
         modifier = modifier.pressScale(press, 0.06f),
         enabled = enabled,
+        shape = if (StyleSettings.metro) androidx.compose.ui.graphics.RectangleShape else if (StyleSettings.liquid) CircleShape else FilterChipDefaults.shape,
+        border = if (StyleSettings.liquid) GlassBorder else FilterChipDefaults.filterChipBorder(enabled, selected),
         leadingIcon = leadingIcon,
         interactionSource = press.source,
     )

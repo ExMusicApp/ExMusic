@@ -15,11 +15,18 @@ import app.ymusic.m3e.R
 /** Где показывать подписи вкладок в доке: под значком, рядом со значком или скрыть. */
 internal enum class DockLabels(val title: String) { Below("Под значком"), Beside("Рядом"), Hidden("Скрыть") }
 
-internal enum class Tab(val title: String, val icon: Int, val removable: Boolean = true) {
+internal enum class Tab(private val base: String, val icon: Int, val removable: Boolean = true) {
     Home("Главная", R.drawable.ms_home),
     Playlists("Плейлисты", R.drawable.ms_library_music),
     Search("Поиск", R.drawable.ms_search),
     Profile("Профиль", R.drawable.ms_person, removable = false),
+    /** Только в Glass: добавляются в док сами, в настройках навигации их нет. */
+    New("Новое", R.drawable.ms_apple_grid),
+    Radio("Радио", R.drawable.ms_apple_radio);
+
+    val title: String get() = if (this == Playlists && StyleSettings.liquid) "Медиатека" else base
+
+    companion object { val classic: List<Tab> get() = listOf(Home, Playlists, Search, Profile) }
 }
 
 /**
@@ -34,12 +41,12 @@ internal object NavSettings {
     private var prefs: SharedPreferences? = null
 
     /** Экраны, показанные в панели, по порядку слева направо. Всегда содержит «Профиль». */
-    var tabs by mutableStateOf(Tab.entries.toList())
+    var tabs by mutableStateOf(Tab.classic.toList())
         private set
 
     /** Листание экранов свайпом влево/вправо. */
-    var swipeTabs by mutableStateOf(true)
-        private set
+    private var savedSwipeTabs by mutableStateOf(true)
+    val swipeTabs: Boolean get() = savedSwipeTabs && !StyleSettings.metro
 
     /** Чувствительность листания экранов, 0..1 (0.5 — как в системе). Больше — легче и короче свайп. */
     var swipeSensitivity by mutableStateOf(0.5f)
@@ -76,7 +83,7 @@ internal object NavSettings {
         val p = context.applicationContext.getSharedPreferences("nav", Context.MODE_PRIVATE)
         prefs = p
         tabs = parseTabs(p.getString("tabs", null))
-        swipeTabs = p.getBoolean("swipe_tabs", true)
+        savedSwipeTabs = p.getBoolean("swipe_tabs", true)
         swipeSensitivity = p.getFloat("swipe_sensitivity", 0.5f).coerceIn(0f, 1f)
         homeSearch = p.getBoolean("home_search", true)
         homeSearchCorner = p.getBoolean("home_search_corner", true)
@@ -89,9 +96,9 @@ internal object NavSettings {
 
     /** Разбирает сохранённый список; неизвестные имена и повторы отбрасываются, «Профиль» возвращается, если пропал. */
     private fun parseTabs(raw: String?): List<Tab> {
-        if (raw == null) return Tab.entries.toList()
+        if (raw == null) return Tab.classic.toList()
         val list = raw.split(',')
-            .mapNotNull { n -> Tab.entries.firstOrNull { it.name == n.trim() } }
+            .mapNotNull { n -> Tab.classic.firstOrNull { it.name == n.trim() } }
             .distinct()
             .toMutableList()
         if (Tab.Profile !in list) list += Tab.Profile
@@ -126,7 +133,7 @@ internal object NavSettings {
         saveTabs(list)
     }
 
-    fun resetTabs() = saveTabs(Tab.entries.toList())
+    fun resetTabs() = saveTabs(Tab.classic.toList())
 
     /** Переставляет экран с позиции [from] на позицию [to] (перетаскивание в редакторе интерфейса). */
     fun reorder(from: Int, to: Int) {
@@ -141,7 +148,8 @@ internal object NavSettings {
     fun setTabsFromString(raw: String) = saveTabs(parseTabs(raw))
 
     fun updateSwipeTabs(on: Boolean) {
-        swipeTabs = on
+        if (StyleSettings.metro) return
+        savedSwipeTabs = on
         prefs?.edit()?.putBoolean("swipe_tabs", on)?.apply()
     }
 

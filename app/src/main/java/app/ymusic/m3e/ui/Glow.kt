@@ -50,7 +50,7 @@ fun Modifier.playGlow(
     strength: Float = 0.55f,
     shape: Shape? = null,
 ): Modifier {
-    val show = active && enabled && !ThemeSettings.optimize
+    val show = active && enabled && !ThemeSettings.optimize && !StyleSettings.liquid
     val fade by animateFloatAsState(
         targetValue = if (show) 1f else 0f,
         animationSpec = tween(if (show) 700 else 450),

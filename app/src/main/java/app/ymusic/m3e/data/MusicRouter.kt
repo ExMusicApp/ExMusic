@@ -24,6 +24,7 @@ class MusicRouter(
     private fun forTrack(id: String): MusicApi = when {
         VkIds.isVk(id) -> vk
         ScIds.isSc(id) -> soundCloud
+        SpIds.isSp(id) -> spotify
         else -> yandex
     }
 
@@ -42,6 +43,7 @@ class MusicRouter(
     override fun tracksByIds(keys: List<String>): List<Track> = when {
         keys.isNotEmpty() && keys.all { VkIds.isVk(it) } -> vk.tracksByIds(keys)
         keys.isNotEmpty() && keys.all { ScIds.isSc(it) } -> soundCloud.tracksByIds(keys)
+        keys.isNotEmpty() && keys.all { SpIds.isSp(it) } -> spotify.tracksByIds(keys)
         else -> cur.tracksByIds(keys)
     }
     override fun likeTrack(uid: String, t: Track) = cur.likeTrack(uid, t)
@@ -76,7 +78,7 @@ class MusicRouter(
 
     // Плагины (Lua-API streams) могут подменить звук трека или добавить трек, которого у сервиса нет: решает PluginStreams.
     override fun streamUrl(trackId: String): String = PluginStreams.stream(trackId) { forTrack(trackId).streamUrl(trackId) }
-    override fun downloadUrl(trackId: String): String = PluginStreams.stream(trackId) { forTrack(trackId).downloadUrl(trackId) }
+    override fun downloadUrl(trackId: String): String = PluginStreams.download(trackId) { forTrack(trackId).downloadUrl(trackId) }
     override fun downloadCustom(trackId: String, dest: File, onProgress: (Float) -> Unit, check: () -> Unit): String? =
         forTrack(trackId).downloadCustom(trackId, dest, onProgress, check)
 

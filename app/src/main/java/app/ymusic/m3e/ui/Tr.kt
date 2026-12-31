@@ -46,11 +46,13 @@ internal object AppLang {
                 return Pat(parts.first(), parts.last(), re, out, parts.sumOf { it.length })
             }
         }
-        fun apply(s: String): String? {
+        val translatesHoles = suffix.isEmpty() && prefix.endsWith(": ")
+
+        fun apply(s: String, hole: (String) -> String): String? {
             if (!s.startsWith(prefix) || !s.endsWith(suffix)) return null
             val m = re.matchEntire(s) ?: return null
             var i = 1
-            return Regex("\\{\\}").replace(out) { m.groupValues.getOrElse(i++) { "" } }
+            return Regex("\\{\\}").replace(out) { hole(m.groupValues.getOrElse(i++) { "" }) }
         }
     }
 
@@ -58,8 +60,21 @@ internal object AppLang {
     var code by mutableStateOf("ru")
         private set
 
+    private var appContext: Context? = null
+
+    /** Локаль выбранного в приложении языка (для дат и Android-ресурсов). */
+    val locale: java.util.Locale get() = java.util.Locale(code)
+
+    /** Context с ресурсами на языке приложения, а не системы (виджет). */
+    fun localized(context: Context): Context {
+        val conf = android.content.res.Configuration(context.resources.configuration)
+        conf.setLocale(locale)
+        return context.createConfigurationContext(conf)
+    }
+
     fun init(context: Context) {
         val app = context.applicationContext
+        appContext = app
         prefs = app.getSharedPreferences("lang", Context.MODE_PRIVATE)
         code = prefs?.getString("code", "ru")?.takeIf { it in listOf("ru", "en", "be") } ?: "ru"
         runCatching {
@@ -91,6 +106,8 @@ internal object AppLang {
     fun set(c: String) {
         code = c
         prefs?.edit()?.putString("code", c)?.apply()
+        // Виджет живёт вне Compose и сам не перерисуется.
+        appContext?.let { app.ymusic.m3e.widget.PlayerWidget.update(it) }
     }
 
     fun title(c: String) = when (c) { "en" -> "English"; "be" -> "Беларуская"; else -> "Русский" }
@@ -109,15 +126,20 @@ internal object AppLang {
                 return Regex("#").replace(t) { nums.getOrElse(i++) { "#" } }
             }
         }
+        // Metro и похожие стили пишут строчными: «сильный» ищем как «Сильный».
+        if (s[0].isLowerCase()) map[s.replaceFirstChar { it.uppercaseChar() }]?.let { t -> return t.replaceFirstChar { it.lowercaseChar() } }
         // Шаблоны с {}: результат запоминаем, чтобы длинный список шаблонов не гонять по одной и той же строке.
         if (s.none { it in 'А'..'я' || it == 'Ё' || it == 'ё' }) return s
         val ck = c + "\u0000" + s
         cache[ck]?.let { return it }
         var res = s
         for (p in if (c == "en") patEn else patBe) {
-            val r = p.apply(s)
+            // Подставленные куски тоже переводим: только точные строки словаря, чтобы не портить названия треков.
+            // Тексты ошибок («…: причина») и составные подписи «а · б» переводятся целиком.
+            val r = p.apply(s) { g -> map[g] ?: if (p.translatesHoles || " · " in g) tr(g) else g }
             if (r != null) { res = r; break }
         }
+        if (res == s && " · " in s) res = s.split(" · ").joinToString(" · ") { tr(it) }
         if (cache.size > 4000) cache.clear()
         cache[ck] = res
         return res

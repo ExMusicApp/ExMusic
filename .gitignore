@@ -1,16 +1,28 @@
-# секреты подписи
+# секреты
 local.properties
+local.properties.tmp
 *.jks
 *.keystore
+*.p12
+*.pem
+.env
 
 # сборка и IDE
 build/
 .gradle/
+.kotlin/
 .idea/
 *.iml
 captures/
 .externalNativeBuild/
 .cxx/
+build-log.txt
+*.apk
+*.aab
+
+# система
+.DS_Store
+Thumbs.db
 
 # собранные плагины
 *.exm

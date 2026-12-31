@@ -100,7 +100,11 @@ internal fun Icon(
     if (sink != null && contentDescription != null) {
         SideEffect { if (sink.text != contentDescription) sink.text = contentDescription }
     }
-    androidx.compose.material3.Icon(painter, contentDescription, modifier, tint)
+    // Свой цвет значков заменяет только нейтральные: значки на цветных кнопках остаются контрастными.
+    val cs = androidx.compose.material3.MaterialTheme.colorScheme
+    val neutral = tint == cs.onSurface || tint == cs.onBackground || tint == cs.onSurfaceVariant
+    val color = ThemeStyle.color("icon")?.takeIf { neutral } ?: tint
+    androidx.compose.material3.Icon(painter, contentDescription, modifier, color)
 }
 
 /**

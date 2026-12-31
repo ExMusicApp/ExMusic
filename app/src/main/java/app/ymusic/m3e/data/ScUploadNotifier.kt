@@ -81,7 +81,7 @@ object ScUploadNotifier {
         post(ctx, ID_RESULT, CH_RESULT) { b ->
             b.setSmallIcon(if (ok) R.drawable.ms_music_note else R.drawable.ms_cloud_off)
                 .setContentTitle(AppLang.tr(if (ok) "Трек загружен на SoundCloud" else "Загрузка на SoundCloud не удалась"))
-                .setContentText(if (ok) "«$title»" else text)
+                .setContentText(if (ok) "«$title»" else AppLang.tr(text))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(if (ok) "«$title» · $text" else "«$title»\n$text"))
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -1,5 +1,6 @@
 package app.ymusic.m3e.data
 
+import app.ymusic.m3e.BuildConfig
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
@@ -69,8 +70,8 @@ data class ScProfile(
  * Важно: [REDIRECT_URI] должен быть добавлен в настройках приложения SoundCloud (раздел Redirect URIs).
  */
 object SoundCloudAuth {
-    const val CLIENT_ID = "I5zoOAjQh3AmFB8Eo0GuF46vipb49ouZ"
-    const val CLIENT_SECRET = "Np1yX8mrGAvHDVdpMXhwgPHBJlDWIqRi"
+    const val CLIENT_ID = BuildConfig.SOUNDCLOUD_CLIENT_ID
+    const val CLIENT_SECRET = BuildConfig.SOUNDCLOUD_CLIENT_SECRET
     const val REDIRECT_URI = "ymusicm3e://soundcloud"
 
     private const val AUTH_URL = "https://secure.soundcloud.com/authorize"

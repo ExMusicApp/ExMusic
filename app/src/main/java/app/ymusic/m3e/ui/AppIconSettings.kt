@@ -44,6 +44,8 @@ import app.ymusic.m3e.R
  */
 enum class AppIcon(val title: String, val alias: String, @DrawableRes val preview: Int) {
     ExMusic("ExMusic", "IconDefault", R.drawable.icon_preview_exmusic),
+    Glass("Liquid Glass", "IconGlass", R.drawable.icon_preview_glass),
+    Uwp("UWP", "IconUwp", R.drawable.icon_preview_uwp),
     NotClaude("(не) клод", "IconNotClaude", R.drawable.icon_preview_notclaude),
     Brown("говно", "IconBrown", R.drawable.icon_preview_brown),
     Indigo("Индиго", "IconIndigo", R.drawable.icon_preview_indigo),

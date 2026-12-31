@@ -7,7 +7,6 @@ import android.os.Looper
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -33,7 +32,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -135,7 +133,7 @@ fun ImageViewerDialog(
                         containerColor = Color.White.copy(alpha = 0.16f),
                         contentColor = Color.White,
                     ),
-                ) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть") }
+                ) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) }
                 if (images.size > 1) {
                     Text(
                         "${pager.currentPage + 1}/${images.size}",

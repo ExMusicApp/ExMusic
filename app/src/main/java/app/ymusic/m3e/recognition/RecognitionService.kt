@@ -89,7 +89,7 @@ class RecognitionService : Service() {
     private fun startAsForeground(source: RecSource) {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Распознавание музыки", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, app.ymusic.m3e.ui.AppLang.tr("Распознавание музыки"), NotificationManager.IMPORTANCE_LOW))
         }
         val stop = PendingIntent.getService(
             this, 1, Intent(this, RecognitionService::class.java).setAction(ACTION_STOP),
@@ -147,7 +147,7 @@ class RecognitionService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_RESULT, "Результат распознавания", NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(CHANNEL_RESULT, app.ymusic.m3e.ui.AppLang.tr("Результат распознавания"), NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Название и исполнитель найденного трека"
                 },
             )

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">Плэер ExMusic</string>
+    <string name="widget_description">Вокладка, назва і кіраванне прайграваннем</string>
+    <string name="widget_idle_title">Нічога не іграе</string>
+    <string name="widget_idle_subtitle">Адкрыйце праграму і выберыце музыку</string>
+    <string name="widget_cover">Вокладка</string>
+    <string name="widget_prev">Папярэдні трэк</string>
+    <string name="widget_next">Наступны трэк</string>
+    <string name="widget_play">Іграць</string>
+    <string name="widget_pause">Паўза</string>
+    <string name="widget_open_player">Адкрыць плэер</string>
+    <string name="tile_recognize_label">Распазнаць музыку</string>
+    <string name="action_anc_toggle">Шумапрыглушэнне</string>
+    <string name="action_device_switch">Пераключыць прылады</string>
+    <string name="action_game_mode">Гульнявы рэжым</string>
+    <string name="action_next_track">Наступная кампазіцыя</string>
+    <string name="action_none">Няма дзеяння</string>
+    <string name="action_play_pause">Прайграванне / Паўза</string>
+    <string name="action_prev_track">Папярэдняя кампазіцыя</string>
+    <string name="action_voice_assistant">Галасавы памочнік</string>
+    <string name="action_volume_down">Паменшыць гучнасць</string>
+    <string name="action_volume_up">Павялічыць гучнасць</string>
+    <string name="anc_level_comfort">Камфорт</string>
+    <string name="anc_level_dynamic">Дынамічны</string>
+    <string name="anc_level_general">Звычайны</string>
+    <string name="anc_level_ultra">Ультра</string>
+    <string name="anc_noise_reduction">Шумапрыглушэнне</string>
+    <string name="anc_off">Выкл.</string>
+    <string name="anc_transparency">Празрыстасць</string>
+    <string name="battery_case">Кейс</string>
+    <string name="battery_left">Левы</string>
+    <string name="battery_right">Правы</string>
+    <string name="eq_deep_bass">Глыбокія басы</string>
+    <string name="eq_original_sound">Арыгінальны гук</string>
+    <string name="eq_pure_bass">Чыстыя басы</string>
+    <string name="eq_serenade">Серэнада</string>
+    <string name="gesture_double_tap">Двайное дакрананне</string>
+    <string name="gesture_long_press">Дакрананне і ўтрыманне</string>
+    <string name="gesture_triple_tap">Трайное дакрананне</string>
+    <string name="touch_side_left">Левы</string>
+    <string name="touch_side_right">Правы</string>
+</resources>

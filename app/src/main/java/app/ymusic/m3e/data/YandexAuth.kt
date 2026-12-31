@@ -1,5 +1,6 @@
 package app.ymusic.m3e.data
 
+import app.ymusic.m3e.BuildConfig
 import android.net.Uri
 import okhttp3.Dns
 import okhttp3.FormBody
@@ -71,8 +72,8 @@ private object AuthDns : Dns {
 }
 
 object YandexAuth {
-    const val CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d"
-    const val CLIENT_SECRET = "53bc75238f0c4d08a118e51fe9203300"
+    const val CLIENT_ID = BuildConfig.YANDEX_CLIENT_ID
+    const val CLIENT_SECRET = BuildConfig.YANDEX_CLIENT_SECRET
 
     private val http = OkHttpClient.Builder()
         .dns(AuthDns)

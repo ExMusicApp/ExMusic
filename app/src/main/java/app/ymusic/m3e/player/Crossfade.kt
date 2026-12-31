@@ -98,6 +98,13 @@ class CrossfadeController(
         handler.post(tick)
     }
 
+    /** Немедленно прервать микс и вернуть обычную громкость. */
+    fun abort() {
+        manualKey = null
+        disarm()
+        if (fading) finish()
+    }
+
     fun stop() {
         running = false
         handler.removeCallbacks(tick)
@@ -172,6 +179,8 @@ class CrossfadeController(
 
     /** Один шаг: возвращает, через сколько мс вызвать его снова. */
     private fun step(): Long {
+        // Звук идёт на DLNA-устройство: телефон молчит, микшировать нечего.
+        if (app.ymusic.m3e.dlna.DlnaCast.active) { abort(); return 500L }
         if (fading) return stepFade()
         manualKey?.let { mk -> if (currentKey() == mk) return stepManual(mk) else manualKey = null }
         val forced = forceFor != null && forceFor == main.currentMediaItem?.mediaId

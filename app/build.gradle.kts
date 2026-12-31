@@ -6,10 +6,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val keystoreProps = Properties().apply {
+val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+
+// Ключи сервисов не хранятся в репозитории: local.properties, -P параметр Gradle или переменная окружения.
+fun secret(name: String): String =
+    localProps.getProperty(name) ?: (project.findProperty(name) as String?) ?: System.getenv(name) ?: ""
 
 android {
     namespace = "app.ymusic.m3e"
@@ -19,28 +23,36 @@ android {
         applicationId = "org.exmusic.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 135
-        versionName = "1.3.5B"
+        versionCode = 140
+        versionName = "1.4.0B"
 
-        // OAuth client_id приложения, зарегистрированного на https://oauth.yandex.ru
-        // Можно переопределить в local.properties: yandex.clientId=...
-        val clientId = (project.findProperty("yandex.clientId") as String?) ?: ""
-        buildConfigField("String", "YANDEX_CLIENT_ID", "\"$clientId\"")
+        // Список ключей и пояснения: local.properties.example
+        listOf(
+            "YANDEX_CLIENT_ID",
+            "YANDEX_CLIENT_SECRET",
+            "YANDEX_PASSPORT_CLIENT_ID",
+            "YANDEX_PASSPORT_CLIENT_SECRET",
+            "SOUNDCLOUD_CLIENT_ID",
+            "SOUNDCLOUD_CLIENT_SECRET",
+            "YANDEX_FILE_SIGN_KEY",
+            "YANDEX_LYRICS_SIGN_KEY",
+            "VK_CLIENT_SECRET",
+        ).forEach { buildConfigField("String", it, "\"${secret(it)}\"") }
     }
 
     // Подпись release берётся из local.properties (storeFile, storePassword, keyAlias, keyPassword).
     // Без этих ключей release собирается неподписанным, debug работает как обычно.
-    val hasSigning = keystoreProps.getProperty("storePassword") != null &&
-        keystoreProps.getProperty("keyAlias") != null &&
-        keystoreProps.getProperty("keyPassword") != null
+    val hasSigning = localProps.getProperty("storePassword") != null &&
+        localProps.getProperty("keyAlias") != null &&
+        localProps.getProperty("keyPassword") != null
 
     signingConfigs {
         if (hasSigning) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "relkey.jks"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = rootProject.file(localProps.getProperty("storeFile", "relkey.jks"))
+                storePassword = localProps.getProperty("storePassword")
+                keyAlias = localProps.getProperty("keyAlias")
+                keyPassword = localProps.getProperty("keyPassword")
             }
         }
     }

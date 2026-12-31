@@ -16,7 +16,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import app.ymusic.m3e.data.ScProxySettings
 import app.ymusic.m3e.data.Account
+import app.ymusic.m3e.dlna.DlnaCast
 import app.ymusic.m3e.data.ConnectDevice
 import app.ymusic.m3e.data.ConnectState
 import app.ymusic.m3e.data.ScUploadNotifier
@@ -58,6 +60,7 @@ import app.ymusic.m3e.data.PlaylistShelf
 import app.ymusic.m3e.data.Provider
 import app.ymusic.m3e.data.ScResolved
 import app.ymusic.m3e.data.ScIds
+import app.ymusic.m3e.data.SpIds
 import app.ymusic.m3e.data.LyricsSource
 import app.ymusic.m3e.data.MusicRouter
 import app.ymusic.m3e.data.SoundCloudApi
@@ -288,6 +291,8 @@ class AppViewModel : ViewModel() {
     private val store: PlaybackStore = app.playbackStore
     private val queue = mutableListOf<Track>()
     private var warnedPreviewFor: String? = null
+    /** id → сколько реально проиграл трек, у которого длительность в заголовке файла оказалась меньше настоящей. */
+    private val overrunMs = HashMap<String, Long>()
     /** Треки, которые сервер реально отдал обрезанными (превью): 30-секундный лимит применяем только к ним. */
     private val previewIds = java.util.Collections.synchronizedSet(HashSet<String>())
     private var warnedNoPlus = false
@@ -525,6 +530,7 @@ class AppViewModel : ViewModel() {
             return
         }
         val pos = if (connect.isRemoteActive()) connect.estimatedProgress() else player.currentPosition.coerceAtLeast(0)
+        DlnaCast.disconnect()
         connectBusy = true
         try {
             if (!connect.playOn(d, queue.toList(), idx, pos, repeatName())) {
@@ -640,6 +646,7 @@ class AppViewModel : ViewModel() {
     /** Сервис трека по его id: у SoundCloud и VK свои приставки, остальное — Яндекс. */
     private fun providerOfTrack(id: String): Provider = when {
         ScIds.isSc(id) -> Provider.SOUNDCLOUD
+        SpIds.isSp(id) -> Provider.SPOTIFY
         VkIds.isVk(id) -> Provider.VK
         else -> Provider.YANDEX
     }
@@ -1357,7 +1364,7 @@ class AppViewModel : ViewModel() {
                             warnedNoPlus = true
                             _state.update { it.copy(error = "Без Яндекс Плюса треки и подкасты играют только по 30 секунд. С подпиской они будут звучать целиком.") }
                         }
-                    } else if (ScIds.isSc(t.id) && player.hasNextMediaItem()) {
+                    } else if ((ScIds.isSc(t.id) || SpIds.isSp(t.id)) && player.hasNextMediaItem()) {
                         // SoundCloud: полной версии не нашлось, а Go+-трек играл бы только 30 секунд — идём дальше.
                         _state.update { it.copy(message = "«${t.title}» у SoundCloud доступен только как 30-секундный фрагмент (нужен Go+) — пропущен") }
                         player.seekToNextMediaItem()
@@ -1415,7 +1422,9 @@ class AppViewModel : ViewModel() {
                         return
                     }
                 }
-                _state.update { it.copy(error = "Не удалось воспроизвести: ${error.errorCodeName}") }
+                val why = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }
+                    .firstOrNull { it.startsWith("Spotify:") || it.startsWith("SoundCloud:") }
+                _state.update { it.copy(error = "Не удалось воспроизвести: ${why ?: error.errorCodeName}") }
                 // Трек не загрузился (ссылка протухла, пропала сеть) — не застреваем: идём к следующему.
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
@@ -1454,10 +1463,21 @@ class AppViewModel : ViewModel() {
                         cutNoPlusRemote()
                     }
                 }
+                // Заголовок файла может врать (написано 10 с, а звук идёт дальше): запоминаем, докуда трек реально доиграл.
+                val playingId = player.currentMediaItem?.mediaId
+                val header = player.duration
+                val played = player.currentPosition
+                if (!remote && playingId != null && player.isPlaying && header > 0 && played > header + 1_000) {
+                    overrunMs[playingId] = maxOf(played, overrunMs[playingId] ?: 0L)
+                }
                 _state.update {
                     val d = player.duration.coerceAtLeast(0)
                     // Пока плеер не подготовлен (восстановленная сессия) — длительность берём из данных трека.
-                    val full = if (d > 0) d else (it.nowPlaying?.durationMs ?: 0L)
+                    val reported = if (d > 0) d else (it.nowPlaying?.durationMs ?: 0L)
+                    // Если трек вышел за заявленную длину — берём длину из данных трека, когда она больше, иначе растим шкалу вместе с позицией.
+                    val over = playingId?.let { id -> overrunMs[id] } ?: 0L
+                    val meta = it.nowPlaying?.takeIf { t -> t.id == playingId }?.durationMs ?: 0L
+                    val full = if (over == 0L) reported else if (meta >= over) maxOf(meta, reported) else maxOf(over, reported)
                     // Шкала перемотки без Плюса тоже 30 секунд, чтобы она совпадала с тем, что реально играет.
                     val dur = if (noPlusLimited(it.nowPlaying) && full > 0) minOf(full, NO_PLUS_LIMIT_MS) else full
                     // Состояние меняем только при смене длительности — иначе лишние перерисовки всех экранов.
@@ -1708,6 +1728,7 @@ class AppViewModel : ViewModel() {
         val key = SpotifyAuth.accountKey(cookies)
         val prev = app.tokenStore.token
         app.tokenStore.addSpotify(key, cookies, profile)
+        ScProxySettings.onSpotifyAdded()
         if (prev != null && prev != key) resetSession()
         _state.value = freshState(loggedIn = true)
         refresh()
@@ -2141,6 +2162,27 @@ class AppViewModel : ViewModel() {
      * Загружает новинки: берёт любимых артистов, у каждого смотрит альбомы за последние [newReleaseDays] дней,
      * затем подтягивает треки самых свежих альбомов. Запросы идут параллельно.
      */
+    /** Грустные треки для полки «Миража»: (аккаунт, треки). */
+    private val _sadTracks = MutableStateFlow<Pair<String?, List<Track>>>(null to emptyList())
+    val sadTracks: StateFlow<Pair<String?, List<Track>>> = _sadTracks
+    private var sadLoading = false
+
+    fun loadSadTracks() {
+        val tok = app.tokenStore.token
+        if (sadLoading || !_state.value.loggedIn || (_sadTracks.value.first == tok && _sadTracks.value.second.isNotEmpty())) return
+        sadLoading = true
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                // У Яндекса есть станция настроения; у остальных сервисов — обычный поиск.
+                val station = if (ActiveProvider.isVk || ActiveProvider.isExWave) emptyList()
+                    else runCatching { api.waveTracks(null, "mood:sad").tracks }.getOrDefault(emptyList())
+                station.ifEmpty { runCatching { api.search("грустные песни") }.getOrDefault(emptyList()) }
+            }
+            if (app.tokenStore.token == tok) _sadTracks.value = tok to found.take(12)
+            sadLoading = false
+        }
+    }
+
     fun loadNewReleases(force: Boolean = false) {
         val st = _state.value
         if (st.newReleasesLoading || !st.loggedIn || (!force && st.newReleases.isNotEmpty())) return
@@ -2325,6 +2367,7 @@ class AppViewModel : ViewModel() {
 
     private fun showArtist(a: ArtistInfo, record: Boolean = true) {
         if (record) rememberOpenedPage(PageEntry.Artist(a.id)) else Unit
+        if (record) artistSubPages.remove(a.id)
         // Страница исполнителя заменяет открытые альбом и плейлист, а не ложится поверх них.
         _state.update {
             it.copy(
@@ -2359,7 +2402,11 @@ class AppViewModel : ViewModel() {
      * «Назад» со страницы исполнителя: если её открыли из альбома (или другого исполнителя), возвращает ту страницу,
      * а не выкидывает на вкладку, с которой всё началось (раньше из альбома, открытого с исполнителя, «назад» кидало в поиск).
      */
+    /** Открытая вложенная страница исполнителя («Альбомы» и т. п.): чтобы вернуться из альбома именно в неё. */
+    val artistSubPages = HashMap<String, String>()
+
     fun closeArtist() {
+        _state.value.openedArtist?.let { artistSubPages.remove(it.id) }
         if (restorePreviousPage()) return
         _state.update { it.copy(openedArtist = null, openedArtistLoading = false) }
     }
@@ -2423,6 +2470,9 @@ class AppViewModel : ViewModel() {
         }
         return true
     }
+
+    /** Есть ли страница, на которую «назад» вернёт вместо закрытия. */
+    fun hasPreviousPage(): Boolean = pageBack.isNotEmpty()
 
     // ---- Альбомы ----
 
@@ -3021,7 +3071,9 @@ class AppViewModel : ViewModel() {
         // VK отдаёт HLS: ExoPlayer нужно сказать об этом явно (по ссылке ymusic://… тип не определить).
         // Скачанный трек VK — обычный файл. Выбранный тип запоминаем: источник данных (App) должен ему следовать.
         // SoundCloud тоже отдаёт HLS (hls_* в /streams), поэтому обрабатывается так же, как VK.
-        val hlsSource = VkIds.isVk(t.id) || ScIds.isSc(t.id)
+        val hlsSource = VkIds.isVk(t.id) || ScIds.isSc(t.id) || SpIds.isSp(t.id)
+        // Трек Spotify играет через SoundCloud: название и артиста запоминаем, чтобы не спрашивать их у Spotify заново.
+        if (SpIds.isSp(t.id)) (api as? MusicRouter)?.spotify?.remember(t)
         val vkStream = hlsSource && t.localUri == null && runCatching { app.downloads.playableUri(t.id) }.getOrNull() == null
         if (hlsSource) app.vkHlsMode[t.id] = vkStream
         return MediaItem.Builder()
@@ -3418,12 +3470,12 @@ class AppViewModel : ViewModel() {
         }
         player.play()
     }
-    /** Без Плюса: треки и подкасты Яндекса (не файлы с устройства) играют только первые 30 секунд. */
-    private fun noPlusLimited(t: Track?): Boolean {
-        val a = _state.value.account
-        // Звук от плагина (Lua-API streams) — целый файл, а не проба сервиса: его не обрезаем.
-        return a != null && a.provider == Provider.YANDEX && !a.hasPlus && t != null && !t.isLocal && !PluginStreams.isOverridden(t.id)
-    }
+    /**
+     * Не обрезаем воспроизведение локальным таймером по статусу подписки.
+     * Доступность и фактическую длину потока определяет ответ сервера Яндекс Музыки.
+     * Проверка аккаунта и предупреждение об отсутствии Плюса остаются без изменений.
+     */
+    private fun noPlusLimited(t: Track?): Boolean = false
 
     /** Достигнут предел в 30 секунд: переходим к следующему треку, а если он последний — останавливаемся в начале. */
     private fun cutNoPlusTrack() {
@@ -3458,6 +3510,40 @@ class AppViewModel : ViewModel() {
      * Трек из истории: играет сразу, но очередь (плейлист / волна) не заменяется — после него продолжается тот же список.
      * Если трек уже есть в очереди, переходим к нему, иначе вставляем его следующим.
      */
+    // Очередь для glass-плеера: всё, что после текущего трека.
+    private fun upNextStart() = player.currentMediaItemIndex.coerceAtLeast(0) + 1
+
+    fun upNext(): List<Track> = if (queue.isEmpty()) emptyList() else queue.drop(upNextStart()).toList()
+
+    fun playUpNext(i: Int) {
+        val at = upNextStart() + i
+        if (at >= player.mediaItemCount) return
+        player.seekTo(at, 0)
+        player.play()
+    }
+
+    fun moveUpNext(from: Int, to: Int) {
+        val a = upNextStart() + from
+        val b = upNextStart() + to
+        if (a !in queue.indices || b !in queue.indices || maxOf(a, b) >= player.mediaItemCount) return
+        queue.add(b, queue.removeAt(a))
+        player.moveMediaItem(a, b)
+        persistQueue()
+    }
+
+    fun shuffleUpNext() {
+        val start = upNextStart()
+        for (i in queue.lastIndex downTo start + 1) {
+            val j = (start..i).random()
+            if (j != i) moveUpNext(j - start, i - start)
+        }
+    }
+
+    fun clearSessionHistory() {
+        _state.update { it.copy(sessionHistory = emptyList()) }
+        store.saveSessionLog(ownerKey(), _state.value.sessionLabel, emptyList())
+    }
+
     fun playFromHistory(t: Track) {
         ensureService()
         if (!Net.isOnline(app) && !t.isLocal && !app.downloads.isDownloaded(t.id)) {

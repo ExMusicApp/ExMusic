@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
@@ -70,19 +69,19 @@ private fun sendLog(ctx: Context, f: java.io.File) {
     fun intent() = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "ExMusic: журнал аварии")
-        putExtra(Intent.EXTRA_TEXT, "Журнал аварии ExMusic. Форум: $FORUM_URL")
+        putExtra(Intent.EXTRA_SUBJECT, AppLang.tr("ExMusic: журнал аварии"))
+        putExtra(Intent.EXTRA_TEXT, AppLang.tr("Журнал аварии ExMusic. Форум: $FORUM_URL"))
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     val tg = listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram")
         .firstOrNull { pkg -> runCatching { ctx.packageManager.getPackageInfo(pkg, 0) }.isSuccess }
     val ok = runCatching {
         if (tg != null) ctx.startActivity(intent().setPackage(tg))
-        else ctx.startActivity(Intent.createChooser(intent(), "Отправить журнал").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        else ctx.startActivity(Intent.createChooser(intent(), AppLang.tr("Отправить журнал")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.isSuccess
     if (!ok) {
         runCatching {
-            ctx.startActivity(Intent.createChooser(intent(), "Отправить журнал").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(Intent.createChooser(intent(), AppLang.tr("Отправить журнал")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure { AppToast.error("Не удалось отправить лог") }
     }
     AppToast.success("Выберите форум ExMusic в списке чатов")

@@ -483,6 +483,19 @@ class DownloadStore(private val ctx: Context, private val api: MusicApi) {
         return result
     }
 
+    private fun sniffExt(f: File): String? = runCatching {
+        val b = ByteArray(8)
+        val n = f.inputStream().use { it.read(b) }
+        val t = String(b, 0, n.coerceAtLeast(0), Charsets.ISO_8859_1)
+        when {
+            t.length >= 8 && t.substring(4, 8) == "ftyp" -> "m4a"
+            t.startsWith("fLaC") -> "flac"
+            t.startsWith("OggS") -> "ogg"
+            t.startsWith("ID3") -> "mp3"
+            else -> null
+        }
+    }.getOrNull()
+
     private suspend fun downloadFresh(t: Track, mode: DownloadMode) {
         val tmp = File(appDir, "${t.id}.part")
         var dest: File? = null
@@ -527,7 +540,8 @@ class DownloadStore(private val ctx: Context, private val api: MusicApi) {
                         }
                     }
                 }
-                kind
+                // GitHub отдаёт всё как octet-stream: настоящий формат определяется по началу файла.
+                sniffExt(tmp) ?: kind
             }
             var src = tmp
             if (mode.toApp) {

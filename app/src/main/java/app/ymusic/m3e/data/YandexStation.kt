@@ -1,5 +1,6 @@
 package app.ymusic.m3e.data
 
+import app.ymusic.m3e.BuildConfig
 import android.content.Context
 import android.net.Uri
 import android.net.nsd.NsdManager
@@ -164,10 +165,10 @@ class YandexStation(
         const val GLAGOL_TOKEN = "https://quasar.yandex.net/glagol/token"
 
         // Reverse-engineered константы (AlexxIT/YandexStation и официальные клиенты Яндекса), см. constants.js в PulseSync.
-        const val PASSPORT_CLIENT_ID = "c0ebe342af7d48fbbbfcf2d2eedb8f9e"
-        const val PASSPORT_CLIENT_SECRET = "ad0a908f0aa341a182a37ecd75bc319e"
-        const val MUSIC_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d"
-        const val MUSIC_CLIENT_SECRET = "53bc75238f0c4d08a118e51fe9203300"
+        const val PASSPORT_CLIENT_ID = BuildConfig.YANDEX_PASSPORT_CLIENT_ID
+        const val PASSPORT_CLIENT_SECRET = BuildConfig.YANDEX_PASSPORT_CLIENT_SECRET
+        const val MUSIC_CLIENT_ID = BuildConfig.YANDEX_CLIENT_ID
+        const val MUSIC_CLIENT_SECRET = BuildConfig.YANDEX_CLIENT_SECRET
 
         const val MDNS_SERVICE = "_yandexio._tcp"
         /** Сколько сканируем сеть после запроса (PulseSync: mdnsTimeoutMs = 15 с). */

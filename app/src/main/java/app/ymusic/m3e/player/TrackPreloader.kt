@@ -107,7 +107,7 @@ object TrackPreloader {
             urls[id]?.let { if (System.currentTimeMillis() - it.at < URL_TTL_MS) return it }
             val url = api.streamUrl(id)
             // HLS (VK) — это плейлист и много сегментов, а не один файл: ключа кэша нет, сегменты кэшируются по ссылкам.
-            val r = Resolved(url, if (VkIds.isVk(id) || ScIds.isSc(id)) "" else stableKey(id, url), System.currentTimeMillis())
+            val r = Resolved(url, if (VkIds.isVk(id) || ScIds.isSc(id) || app.ymusic.m3e.data.SpIds.isSp(id)) "" else stableKey(id, url), System.currentTimeMillis())
             if (urls.size > 64) urls.entries.removeAll { now - it.value.at >= URL_TTL_MS }
             urls[id] = r
             return r

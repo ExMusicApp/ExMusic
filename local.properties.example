@@ -1,0 +1,21 @@
+# Скопируйте этот файл в local.properties и заполните. local.properties в git не попадает.
+# Без ключей приложение соберётся, но вход в соответствующий сервис работать не будет.
+
+# Путь к Android SDK (Android Studio пропишет сам)
+# sdk.dir=C\:\\Android\\Sdk
+
+YANDEX_CLIENT_ID=
+YANDEX_CLIENT_SECRET=
+YANDEX_PASSPORT_CLIENT_ID=
+YANDEX_PASSPORT_CLIENT_SECRET=
+SOUNDCLOUD_CLIENT_ID=
+SOUNDCLOUD_CLIENT_SECRET=
+YANDEX_FILE_SIGN_KEY=
+YANDEX_LYRICS_SIGN_KEY=
+VK_CLIENT_SECRET=
+
+# Подпись release-сборки (необязательно)
+# storeFile=release.jks
+# storePassword=
+# keyAlias=
+# keyPassword=

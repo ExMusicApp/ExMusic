@@ -90,7 +90,7 @@ internal fun MixPickerBar(vm: AppViewModel) {
         ) {
             Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { MixPicker.clear() }) {
-                    Icon(painterResource(R.drawable.ms_close), contentDescription = "Отменить выбор")
+                    Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Отменить выбор"))
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(

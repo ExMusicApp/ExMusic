@@ -183,10 +183,10 @@ private fun DragHandle(modifier: Modifier) {
 @Composable
 private fun ArrowButtons(index: Int, count: Int, onMove: (Int, Int) -> Unit) {
     IconButton(onClick = { onMove(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(36.dp)) {
-        Icon(painterResource(R.drawable.ms_arrow_upward), contentDescription = "Выше", modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ms_arrow_upward), contentDescription = AppLang.tr("Выше"), modifier = Modifier.size(20.dp))
     }
     IconButton(onClick = { onMove(index, index + 1) }, enabled = index < count - 1, modifier = Modifier.size(36.dp)) {
-        Icon(painterResource(R.drawable.ms_arrow_upward), contentDescription = "Ниже", modifier = Modifier.size(20.dp).rotate(180f))
+        Icon(painterResource(R.drawable.ms_arrow_upward), contentDescription = AppLang.tr("Ниже"), modifier = Modifier.size(20.dp).rotate(180f))
     }
 }
 
@@ -277,7 +277,7 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
 @Composable
 private fun DockEditor() {
     val tabs = NavSettings.tabs
-    val hidden = Tab.entries.filter { it !in tabs }
+    val hidden = Tab.classic.filter { it !in tabs }
     Text("Кнопки дока: порядок сверху вниз — слева направо в панели.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(8.dp))
     DockPreview(tabs)
@@ -289,7 +289,7 @@ private fun DockEditor() {
         Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         ArrowButtons(i, tabs.size) { f, to -> NavSettings.reorder(f, to) }
         IconButton(onClick = { NavSettings.setVisible(t, false) }, enabled = t.removable && tabs.size > 1) {
-            Icon(painterResource(R.drawable.ms_close), contentDescription = "Убрать из панели")
+            Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Убрать из панели"))
         }
     }
     if (hidden.isNotEmpty()) {
@@ -314,7 +314,7 @@ private fun DockEditor() {
     Text("Вид дока", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     GlowSwitchRow("Островок", "Плавающая капсула вместо панели на всю ширину", ThemeSettings.dockIsland) { ThemeSettings.updateDockIsland(it) }
     GlowSwitchRow("Автоскрытие", "Прячется при прокрутке вниз", ThemeSettings.dockAutoHide) { ThemeSettings.updateDockAutoHide(it) }
-    GlowSwitchRow("Листание экранов", "Свайп влево-вправо переключает вкладки", NavSettings.swipeTabs) { NavSettings.updateSwipeTabs(it) }
+    if (!StyleSettings.metro) GlowSwitchRow("Листание экранов", "Свайп влево-вправо переключает вкладки", NavSettings.swipeTabs) { NavSettings.updateSwipeTabs(it) }
     GlowSwitchRow("Подсказки кнопок", "Долгое нажатие показывает название кнопки", NavSettings.hints) { NavSettings.updateHints(it) }
     Text("Подписи вкладок", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

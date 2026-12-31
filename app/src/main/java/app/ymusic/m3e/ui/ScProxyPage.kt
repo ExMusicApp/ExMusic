@@ -4,8 +4,6 @@ package app.ymusic.m3e.ui
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,12 +19,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +35,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.ymusic.m3e.R
-import app.ymusic.m3e.data.ByeDpiLink
 import app.ymusic.m3e.data.ScProxy
 import app.ymusic.m3e.data.ScProxyConfig
 import app.ymusic.m3e.data.ScProxyMode
@@ -57,10 +51,9 @@ internal fun scProxySummary(): String {
     val c = ScProxySettings.config
     return when (c.mode) {
         ScProxyMode.OFF -> "Выключен"
-        ScProxyMode.BUILTIN -> "Встроенный: DoH и дробление TLS"
+        ScProxyMode.BUILTIN -> "Встроенный: DoH и приёмы zapret"
         ScProxyMode.CUSTOM -> when {
             !c.upstream.valid -> "Свой прокси не задан"
-            isByeDpi(c) -> "ByeByeDPI (SOCKS5 ${c.upstream.host}:${c.upstream.port})"
             else -> "Свой прокси: ${c.upstream.type.title} ${c.upstream.host}:${c.upstream.port}"
         }
     }
@@ -79,15 +72,16 @@ internal fun ScProxyPage(onBack: () -> Unit) {
 
             SettingsSection("Режим", R.drawable.ms_cloud_off, startExpanded = true) {
                 Text(
-                    "Встроенный обход пока не работает как надо.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                Text(
                     "Действует только на SoundCloud (soundcloud.com и sndcdn.com): поиск, треки, обложки, скачивание. " +
                         "Остальные сервисы приложения ходят напрямую.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                ListItem(
+                    headlineContent = { Text("Включать для Spotify") },
+                    supportingContent = { Text("Обход включается сам, когда вы добавляете аккаунт Spotify") },
+                    trailingContent = { ExpressiveSwitch(checked = ScProxySettings.autoForSpotify, onCheckedChange = null) },
+                    modifier = Modifier.clickable { ScProxySettings.updateAutoForSpotify(!ScProxySettings.autoForSpotify) },
                 )
                 ModeRow(ScProxyMode.OFF, "Запросы идут напрямую, как обычно", cfg.mode)
                 ModeRow(ScProxyMode.BUILTIN, "Адреса через DNS-over-HTTPS, рукопожатие TLS дробится против DPI. Свой сервер не нужен", cfg.mode)
@@ -111,13 +105,15 @@ internal fun ScProxyPage(onBack: () -> Unit) {
                         "Первый пакет TLS-рукопожатия (в нём открытым текстом лежит имя сайта) режется на части, чтобы DNS и DPI провайдера " +
                             "не опознали SoundCloud. Шифрование и проверка сертификата не затрагиваются. Если приём не срабатывает, " +
                             "приложение само пробует следующий и запоминает рабочий.\n\n" +
-                            "Не помогает, если провайдер блокирует сами IP-адреса SoundCloud: тогда нужен свой прокси. Если встроенный обход не " +
-                            "справляется, попробуйте раздел «ByeByeDPI» ниже: у него больше приёмов, а ExMusic сам подберёт для него стратегию.",
+                            "Не помогает, если провайдер блокирует сами IP-адреса SoundCloud: тогда нужен свой прокси. ",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                    StrategyPicker()
                     FragRow(-1, "Автоматически", "Подбирать приём самому", cfg.frag)
-                    (0 until TlsSplit.STRATEGIES).forEach { i ->
+                    var showSpare by remember { mutableStateOf(cfg.frag >= 0 && cfg.frag !in TlsSplit.WORKING) }
+                    val spare = (0 until TlsSplit.STRATEGIES).filter { it !in TlsSplit.WORKING }
+                    val row: @Composable (Int) -> Unit = { i ->
                         val hint = when (i) {
                             0 -> "Первый пакет режется надвое посередине имени сайта"
                             1 -> "ClientHello раскладывается по двум TLS-записям"
@@ -125,14 +121,25 @@ internal fun ScProxyPage(onBack: () -> Unit) {
                             3 -> "Только DNS-over-HTTPS, без дробления"
                             4 -> "Первый кусок уходит с TTL=1 и доходит позже второго (как disorder в ByeByeDPI)"
                             5 -> "Между частями имени вставляется срочный байт: сервер его отбрасывает, DPI сбивается"
-                            else -> "Две TLS-записи, первая доходит позже (TLS-записи и disorder)"
+                            6 -> "Две TLS-записи, первая доходит позже (TLS-записи и disorder)"
+                            7 -> "Разрезы после 1-го байта, перед именем, в середине домена и перед последним символом"
+                            8 -> "Разрезы после 1-го байта и в середине домена, начальные части доходят позже"
+                            10 -> "Две TLS-записи с границей в самом начале пакета (новый, не проверен)"
+                            11 -> "Несколько коротких TLS-записей в начале пакета (новый, не проверен)"
+                            12 -> "Пакет уходит тремя частями без изменения TLS (новый, не проверен)"
+                            else -> "Несколько TLS-записей с границами на тех же позициях"
                         }
                         FragRow(i, TlsSplit.STRATEGY_NAMES[i].replaceFirstChar { it.uppercase() }, hint, cfg.frag)
                     }
+                    TlsSplit.WORKING.forEach { row(it) }
+                    ListItem(
+                        headlineContent = { Text(if (showSpare) "Скрыть запасные приёмы" else "Запасные приёмы") },
+                        supportingContent = { Text("В автоматическом режиме не используются") },
+                        modifier = Modifier.clickable { showSpare = !showSpare },
+                    )
+                    if (showSpare) spare.forEach { row(it) }
                 }
             }
-
-            ByeDpiSection(ctx, cfg)
 
             key(cfg.upstream) { UpstreamSection(ctx, cfg.upstream, startExpanded = cfg.mode == ScProxyMode.CUSTOM) }
 
@@ -178,142 +185,41 @@ internal fun ScProxyPage(onBack: () -> Unit) {
     }
 }
 
-private fun isByeDpi(c: ScProxyConfig): Boolean =
-    c.mode == ScProxyMode.CUSTOM && c.upstream.type == ScProxyType.SOCKS5 && c.upstream.host == "127.0.0.1" && c.upstream.port == ByeDpiLink.PORT
-
-/** Связка с приложением ByeByeDPI: ExMusic подбирает для него стратегию и вставляет её в его настройки. */
+/** Как «test zapret»: каждый приём проверяется на настоящих адресах SoundCloud, самый быстрый рабочий закрепляется. */
 @Composable
-private fun ByeDpiSection(ctx: Context, cfg: ScProxyConfig) {
-    SettingsSection("ByeByeDPI", R.drawable.ms_settings, startExpanded = false) {
-        val scope = rememberCoroutineScope()
-        var status by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-        var busy by remember { mutableStateOf(false) }
-        var progress by remember { mutableStateOf("") }
-        val cancel = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-        DisposableEffect(Unit) { onDispose { cancel.set(true) } }
-
-        val installed = ByeDpiLink.installed(ctx)
-        val found = ScProxySettings.byeStrategies
-        val chosen = ScProxySettings.byeChosen
-
-        Text(
-            "ByeByeDPI — популярное в России приложение против DPI. ExMusic умеет работать через него: SoundCloud идёт в локальный " +
-                "SOCKS5 ByeByeDPI (127.0.0.1:${ByeDpiLink.PORT}), остальные сервисы ходят напрямую.\n\n" +
-                "1. Установите ByeByeDPI. В его настройках должен быть включён режим «Командная строка» (по умолчанию так и есть). " +
-                "Режим «Прокси» или VPN — любой; для VPN его один раз нужно запустить самому и дать разрешение.\n" +
-                "2. Нажмите «Подобрать стратегии»: ExMusic сам запускает ByeByeDPI с разными стратегиями и проверяет, открываются ли API, " +
-                "обложки и потоки SoundCloud.\n" +
-                "3. Когда стратегии найдены, «Использовать ByeByeDPI» станет доступна: она вставит выбранную стратегию в ByeByeDPI и " +
-                "направит SoundCloud через него.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        Text(
-            when {
-                !installed -> "ByeByeDPI не найден на этом телефоне"
-                isByeDpi(cfg) -> "ByeByeDPI установлен, SoundCloud идёт через него"
-                else -> "ByeByeDPI установлен"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-
-        // Подбор стратегий
-        Button(
-            onClick = {
-                if (!busy) {
-                    busy = true; status = null; cancel.set(false); progress = "Запускаем ByeByeDPI…"
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            ByeDpiLink.probe(ctx, maxFound = 3, cancelled = { cancel.get() }) { checked, total, n ->
-                                progress = "Проверено $checked из $total, найдено рабочих: $n"
-                            }
-                        }
-                        busy = false
-                        if (res.found.isNotEmpty()) {
-                            ScProxySettings.setByeStrategies(res.found)
-                            status = "Найдено стратегий: ${res.found.size}. Теперь можно нажать «Использовать ByeByeDPI»." to true
-                        } else if (res.startFailed) {
-                            status = "ByeByeDPI не запустился. Откройте его, нажмите «Подключиться» (в режиме VPN дайте разрешение) и повторите подбор." to false
-                        } else if (!res.cancelled) {
-                            status = "Ни одна из ${res.checked} стратегий не открыла SoundCloud. Если провайдер блокирует сами IP-адреса, нужен свой прокси или VPN." to false
-                        } else status = "Подбор остановлен" to false
+private fun StrategyPicker() {
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Button(
+        onClick = {
+            if (busy) return@Button
+            busy = true
+            scope.launch {
+                val before = ScProxySettings.config.frag
+                var best: Pair<Int, Long>? = null
+                var finished = false
+                try {
+                    for ((n, i) in TlsSplit.WORKING.withIndex()) {
+                        status = "Проверяю ${n + 1} из ${TlsSplit.WORKING.size}: ${TlsSplit.STRATEGY_NAMES[i]}"
+                        ScProxySettings.setFrag(i)
+                        val ms = withContext(Dispatchers.IO) { ScProxy.quickCheck() } ?: continue
+                        if (best == null || ms < best.second) best = i to ms
                     }
+                    finished = true
+                } finally {
+                    ScProxySettings.setFrag(if (finished) best?.first ?: -1 else before)
+                    busy = false
                 }
-            },
-            enabled = installed && !busy,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(56.dp),
-        ) { Text(if (busy) "Подбираем…" else if (found.isEmpty()) "Подобрать стратегии" else "Подобрать заново") }
-        if (busy) {
-            Text(progress, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            FilledTonalButton(onClick = { cancel.set(true) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("Остановить") }
-        }
-
-        // Найденные стратегии
-        if (found.isNotEmpty()) {
-            Text(
-                "Найденные стратегии (быстрейшая первой). Выбранная вставляется в ByeByeDPI:",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            found.forEachIndexed { i, st ->
-                ListItem(
-                    headlineContent = { Text(st.cmd.replace("{sni}", "google.com"), style = MaterialTheme.typography.bodySmall) },
-                    supportingContent = { Text("${st.ms} мс") },
-                    leadingContent = { RadioButton(selected = chosen == i, onClick = null) },
-                    modifier = Modifier.clickable(enabled = !busy) { ScProxySettings.chooseByeStrategy(i) },
-                )
+                status = best?.let { "Выбран приём «${TlsSplit.STRATEGY_NAMES[it.first]}», ${it.second} мс" }
+                    ?: "Ни один приём не открыл SoundCloud: нужен свой прокси или VPN"
             }
-        }
-
-        // Использовать: доступно только когда есть подобранные стратегии
-        Button(
-            onClick = {
-                val cmd = found.getOrNull(chosen)?.cmd ?: return@Button
-                ScProxySettings.setUpstream(ByeDpiLink.upstream)
-                ScProxySettings.setMode(ScProxyMode.CUSTOM)
-                status = "Вставляем стратегию в ByeByeDPI…" to true
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) { ByeDpiLink.applyBlocking(ctx, cmd) }
-                    status = if (ok) "Готово: стратегия вставлена в ByeByeDPI, SoundCloud идёт через него." to true
-                    else "Стратегия записана, но ByeByeDPI не запустился: откройте его и нажмите «Подключиться»." to false
-                }
-            },
-            enabled = installed && found.isNotEmpty() && !busy,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(56.dp),
-        ) { Text("Использовать ByeByeDPI") }
-        if (found.isEmpty()) {
-            Text(
-                "Кнопка станет доступна, когда подберутся стратегии.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
-
-        FilledTonalButton(
-            onClick = {
-                status = if (!installed) {
-                    runCatching {
-                        ctx.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/romanvht/ByeByeDPI/releases/latest"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                    "Открыта страница загрузки ByeByeDPI" to true
-                } else if (ByeDpiLink.start(ctx)) {
-                    "Запрос на запуск отправлен. Если ничего не произошло, откройте ByeByeDPI и нажмите «Подключиться» сами." to true
-                } else "Не удалось запустить ByeByeDPI: откройте его и нажмите «Подключиться»." to false
-            },
-            enabled = !busy,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        ) { Text(if (installed) "Запустить ByeByeDPI" else "Скачать ByeByeDPI") }
-        status?.let { (msg, ok) ->
-            Text(
-                msg, style = MaterialTheme.typography.bodySmall,
-                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
+        },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(56.dp),
+    ) { Text(if (busy) "Подбираем…" else "Подобрать стратегию") }
+    if (status.isNotEmpty()) {
+        Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     }
 }
 
@@ -389,7 +295,7 @@ private fun UpstreamSection(ctx: Context, saved: ScUpstream, startExpanded: Bool
                 SegmentedButton(
                     selected = type == t,
                     onClick = { type = t; status = null },
-                    shape = SegmentedButtonDefaults.itemShape(index = i, count = ScProxyType.entries.size),
+                    shape = segmentShape(i, ScProxyType.entries.size),
                     label = { Text(t.title, maxLines = 1) },
                 )
             }

@@ -16,7 +16,14 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 
 /** Строка текста с временем начала (мс от начала трека). */
-data class LyricLine(val timeMs: Long, val text: String)
+data class LyricLine(
+    val timeMs: Long, val text: String, val words: List<LyricWord>? = null,
+    /** Сторона голоса из TTML: 0 — слева, 1 — справа, null — источник этого не знает. */
+    val side: Int? = null,
+)
+
+/** Слово (или слог) строки для караоке; [text] включает пробел после себя. */
+data class LyricWord(val startMs: Long, val endMs: Long, val text: String)
 
 /** Текст из Яндекс Музыки: если [synced] не пуст — текст с таймкодами, иначе только [plain]. */
 data class YandexLyrics(val synced: List<LyricLine>, val plain: String?) {
@@ -41,6 +48,7 @@ val LyricsSourceOptions: List<Triple<String, String, String>> = listOf(
     Triple("ne", "NetEase", "Китайская база, много текстов с таймкодами"),
     Triple("kg", "Kugou", "Китайская база, тексты с таймкодами"),
     Triple("qq", "QQ Music", "Китайская база, тексты с таймкодами"),
+    Triple("bl", "BetterLyrics", "Тексты Apple Music по словам, партии артистов по сторонам"),
     Triple("g", "Genius", "Только обычный текст, без таймкодов"),
     Triple("ovh", "lyrics.ovh", "Запасной источник, обычный текст"),
 )
@@ -114,13 +122,53 @@ class LyricsRepository(
         val o = JSONObject(f.readText())
         val arr = o.optJSONArray("lines") ?: JSONArray()
         YandexLyrics(
-            synced = List(arr.length()) { i -> arr.getJSONArray(i).let { LyricLine(it.getLong(0), it.getString(1)) } },
+            synced = List(arr.length()) { i -> readLine(arr.getJSONArray(i)) },
             plain = o.optString("plain").ifBlank { null },
         )
     }.getOrNull()
 
+    private fun writeLine(l: LyricLine): JSONArray {
+        val a = JSONArray().put(l.timeMs).put(l.text)
+        l.words?.let { ws -> a.put(JSONArray().also { j -> ws.forEach { j.put(JSONArray().put(it.startMs).put(it.endMs).put(it.text)) } }) }
+        l.side?.let { if (l.words == null) a.put(JSONObject.NULL); a.put(it) }
+        return a
+    }
+
+    private fun readLine(a: JSONArray): LyricLine {
+        val words = a.optJSONArray(2)?.let { j ->
+            List(j.length()) { i -> j.getJSONArray(i).let { LyricWord(it.getLong(0), it.getLong(1), it.getString(2)) } }
+        }
+        return LyricLine(a.getLong(0), a.getString(1), words, if (a.length() > 3) a.getInt(3) else null)
+    }
+
+    /**
+     * Пословные тексты: YRC (NetEase) — «[начало,длина](начало,длина,0)слово», KRC (Kugou) — «[начало,длина]<сдвиг,длина,0>слово».
+     * [relative] — времена слов отсчитаны от начала строки.
+     */
+    private fun parseWords(text: String, relative: Boolean): List<LyricLine> {
+        val head = Regex("""^\[(\d+),(\d+)](.*)""")
+        val word = if (relative) Regex("""<(\d+),(\d+),-?\d+>([^<]*)""") else Regex("""\((\d+),(\d+),-?\d+\)((?:(?!\(\d+,\d+,-?\d+\)).)*)""")
+        return text.lineSequence().mapNotNull { raw ->
+            val m = head.find(raw.trim()) ?: return@mapNotNull null
+            val start = m.groupValues[1].toLong()
+            val words = word.findAll(m.groupValues[3]).map {
+                val at = it.groupValues[1].toLong() + if (relative) start else 0L
+                LyricWord(at, at + it.groupValues[2].toLong(), it.groupValues[3])
+            }.toList()
+            val body = words.joinToString("") { it.text }
+            if (body.isBlank()) null else LyricLine(start, body, words)
+        }.toList()
+    }
+
+    private fun decodeKrc(b64: String): String {
+        val data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        val key = intArrayOf(64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105)
+        val body = ByteArray(data.size - 4) { i -> (data[i + 4].toInt() xor key[i % key.size]).toByte() }
+        return java.util.zip.InflaterInputStream(body.inputStream()).bufferedReader().use { it.readText() }
+    }
+
     private fun writeYandexCache(f: File, l: YandexLyrics) {
-        val arr = JSONArray().also { a -> l.synced.forEach { a.put(JSONArray().put(it.timeMs).put(it.text)) } }
+        val arr = JSONArray().also { a -> l.synced.forEach { a.put(writeLine(it)) } }
         f.writeText(JSONObject().put("lines", arr).put("plain", l.plain ?: "").toString())
     }
 
@@ -309,6 +357,7 @@ class LyricsRepository(
             LyricsProvider("ne", "NetEase") { t -> netease(t) },
             LyricsProvider("kg", "Kugou") { t -> kugou(t) },
             LyricsProvider("qq", "QQ Music") { t -> qqmusic(t) },
+            LyricsProvider("bl", "BetterLyrics") { t -> betterLyrics(t) },
             LyricsProvider("g", "Genius") { t -> genius(t)?.let { LyricsSource("g", "Genius", plain = it) } },
             LyricsProvider("ovh", "lyrics.ovh") { t -> ovh(t) },
         )
@@ -323,7 +372,7 @@ class LyricsRepository(
      * в следующий раз источник спросят заново. Суффикс .none2 сбрасывает промахи, записанные прежней, более строгой версией.
      */
     private suspend fun cached(prefix: String, name: String, t: Track, fetch: suspend () -> LyricsSource?): LyricsSource? = withContext(Dispatchers.IO) {
-        val f = File(dir, "${prefix}_${key(t)}.v2.json")
+        val f = File(dir, "${prefix}_${key(t)}.v3.json")
         val miss = File(dir, "${prefix}_${key(t)}.none3")
         readYandexCache(f)?.let { return@withContext LyricsSource(prefix, name, it.synced, it.plain) }
         if (miss.exists() && System.currentTimeMillis() - miss.lastModified() < missTtl) return@withContext null
@@ -501,6 +550,12 @@ class LyricsRepository(
             }
         }
         val songId = id ?: return@cached null
+        val yrc = runCatching {
+            get("https://music.163.com/api/song/lyric/v1?id=$songId&lv=1&yv=1", hdr)
+                ?.let { JSONObject(it).optJSONObject("yrc")?.optString("lyric") }
+                ?.let { parseWords(it, relative = false) }
+        }.getOrNull().orEmpty()
+        if (yrc.isNotEmpty()) return@cached LyricsSource("ne", "NetEase", synced = yrc)
         val lBody = get("https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1", hdr) ?: return@cached null
         val lrc = JSONObject(lBody).optJSONObject("lrc")?.optString("lyric").orEmpty()
         // «纯音乐» — «чисто инструментальная музыка»
@@ -512,6 +567,17 @@ class LyricsRepository(
             val plain = lrc.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("[") }.joinToString("\n")
             if (plain.length > 40) LyricsSource("ne", "NetEase", plain = plain) else null
         }
+    }
+
+    // ---------- BetterLyrics (TTML) ----------
+
+    suspend fun betterLyrics(t: Track): LyricsSource? = cached("bl", "BetterLyrics", t) {
+        val sec = t.durationMs / 1000
+        val d = if (sec > 0) "&d=$sec" else ""
+        val body = get("https://lyrics-api.boidu.dev/getLyrics?s=${enc(searchTitle(t))}&a=${enc(firstArtist(t))}$d")
+            ?: return@cached null
+        val lines = parseTtml(JSONObject(body).optString("ttml"))
+        if (lines.isEmpty()) null else LyricsSource("bl", "BetterLyrics", synced = lines)
     }
 
     // ---------- lyrics.ovh ----------
@@ -557,6 +623,11 @@ class LyricsRepository(
             val id = cand.optString("id")
             val key = cand.optString("accesskey")
             if (id.isBlank() || key.isBlank()) continue
+            val krc = runCatching {
+                get("https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$key&fmt=krc&charset=utf8")
+                    ?.let { parseWords(decodeKrc(JSONObject(it).getString("content")), relative = true) }
+            }.getOrNull().orEmpty()
+            if (krc.isNotEmpty()) return@cached LyricsSource("kg", "Kugou", synced = krc)
             val dl = get("https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$key&fmt=lrc&charset=utf8") ?: continue
             val b64 = JSONObject(dl).optString("content")
             if (b64.isBlank()) continue
@@ -782,7 +853,7 @@ class LyricsRepository(
             val arr = o.optJSONArray("lines") ?: JSONArray()
             LyricsSource(
                 "pin", o.optString("name"),
-                List(arr.length()) { i -> arr.getJSONArray(i).let { LyricLine(it.getLong(0), it.getString(1)) } },
+                List(arr.length()) { i -> readLine(arr.getJSONArray(i)) },
                 o.optString("plain").ifBlank { null },
             ).takeIf { it.hasText }
         }.getOrNull()
@@ -790,7 +861,7 @@ class LyricsRepository(
 
     suspend fun pin(t: Track, s: LyricsSource) = withContext(Dispatchers.IO) {
         runCatching {
-            val arr = JSONArray().also { a -> s.synced.forEach { a.put(JSONArray().put(it.timeMs).put(it.text)) } }
+            val arr = JSONArray().also { a -> s.synced.forEach { a.put(writeLine(it)) } }
             File(pinDir, "${key(t)}.json").writeText(JSONObject().put("name", s.name).put("lines", arr).put("plain", s.plain ?: "").toString())
         }
         Unit

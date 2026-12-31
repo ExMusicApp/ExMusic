@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.content.res.Configuration
 import android.os.Bundle
 import android.graphics.Shader
+import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,7 @@ import app.ymusic.m3e.App
 import app.ymusic.m3e.MainActivity
 import app.ymusic.m3e.R
 import app.ymusic.m3e.player.PlaybackService
+import app.ymusic.m3e.ui.StyleSettings
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -170,10 +172,11 @@ object PlayerWidget {
         for (id in ids) {
             val variant = pickVariant(ctx, mgr, id)
             val v = RemoteViews(ctx.packageName, variant.layout)
-            v.setTextViewText(R.id.w_title, if (hasMedia) title?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.app_name) else ctx.getString(R.string.widget_idle_title))
-            v.setTextViewText(R.id.w_artist, if (hasMedia) artist.orEmpty() else ctx.getString(R.string.widget_idle_subtitle))
+            val res = app.ymusic.m3e.ui.AppLang.localized(ctx)
+            v.setTextViewText(R.id.w_title, if (hasMedia) title?.takeIf { it.isNotBlank() } ?: res.getString(R.string.app_name) else res.getString(R.string.widget_idle_title))
+            v.setTextViewText(R.id.w_artist, if (hasMedia) artist.orEmpty() else res.getString(R.string.widget_idle_subtitle))
             v.setImageViewResource(R.id.w_play, if (playing) R.drawable.ms_pause else R.drawable.ms_play_arrow)
-            v.setContentDescription(R.id.w_play, ctx.getString(if (playing) R.string.widget_pause else R.string.widget_play))
+            v.setContentDescription(R.id.w_play, res.getString(if (playing) R.string.widget_pause else R.string.widget_play))
             if (variant != Variant.Compact) v.setImageViewBitmap(R.id.w_cover, cover)
             v.setOnClickPendingIntent(R.id.w_prev, broadcast(ctx, ACTION_PREV, 1))
             v.setOnClickPendingIntent(R.id.w_play, broadcast(ctx, ACTION_TOGGLE, 2))
@@ -196,23 +199,46 @@ object PlayerWidget {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             v.setOnClickPendingIntent(R.id.w_open, openPlayer)
+            applyStyleColors(v)
             mgr.updateAppWidget(id, v)
         }
     }
 
+    /**
+     * В Glass виджет не берёт цвета обоев (Material You). Ниже Android 12 динамических цветов нет.
+     * Цвета задаются для обоих стилей: лаунчер может переиспользовать старые View после смены стиля.
+     */
+    private fun applyStyleColors(v: RemoteViews) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val glass = StyleSettings.flat
+        fun pick(material: Int, liquid: Int) = if (glass) liquid else material
+        val text = pick(R.color.widget_text, R.color.widget_glass_text)
+        val btn = pick(R.color.widget_btn_bg, R.color.widget_glass_btn_bg)
+        v.setColorStateList(R.id.w_root, "setBackgroundTintList", pick(R.color.widget_bg, R.color.widget_glass_bg))
+        v.setColor(R.id.w_title, "setTextColor", text)
+        v.setColor(R.id.w_artist, "setTextColor", pick(R.color.widget_text_secondary, R.color.widget_glass_text_secondary))
+        v.setColorStateList(R.id.w_prev, "setImageTintList", text)
+        v.setColorStateList(R.id.w_next, "setImageTintList", text)
+        v.setColorStateList(R.id.w_open, "setImageTintList", text)
+        v.setColorStateList(R.id.w_open, "setBackgroundTintList", btn)
+        v.setColorStateList(R.id.w_play, "setImageTintList", pick(R.color.widget_on_accent, R.color.widget_glass_on_accent))
+        v.setColorStateList(R.id.w_play, "setBackgroundTintList", pick(R.color.widget_accent, if (StyleSettings.metro) R.color.widget_metro_accent else R.color.widget_glass_accent))
+    }
+
     /** Скруглённая заглушка вместо обложки (когда ничего не играет или обложка ещё грузится). */
     private fun placeholder(ctx: Context): Bitmap {
-        val key = ctx.resources.configuration.uiMode
+        val glass = StyleSettings.flat
+        val key = ctx.resources.configuration.uiMode * 2 + if (glass) 1 else 0
         placeholderBitmap?.let { if (placeholderKey == key) return it }
         val size = COVER_PX
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = ctx.getColor(R.color.widget_btn_bg)
+        paint.color = ctx.getColor(if (glass) R.color.widget_glass_btn_bg else R.color.widget_btn_bg)
         val r = size * 0.23f
         c.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), r, r, paint)
         ctx.getDrawable(R.drawable.ms_music_note)?.mutate()?.let { d ->
-            d.setTint(ctx.getColor(R.color.widget_text_secondary))
+            d.setTint(ctx.getColor(if (glass) R.color.widget_glass_text_secondary else R.color.widget_text_secondary))
             val icon = (size * 0.34f).toInt()
             val left = (size - icon) / 2
             d.setBounds(left, left, left + icon, left + icon)

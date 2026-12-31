@@ -40,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -186,7 +185,7 @@ internal fun UnboxingNews(onOpen: () -> Unit, force: Boolean = false, onClose: (
                     Box(Modifier.size(hero + 48.dp).newsPop(p, 0f, 0.55f, rise = 80f, scale0 = 0.3f), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier.size(hero).graphicsLayer { rotationZ = spin }
-                                .clip(MaterialShapes.SoftBurst.toShape()).background(c.primary),
+                                .clip(MaterialShapes.SoftBurst.adaptiveShape()).background(c.primary),
                         )
                         Icon(painterResource(R.drawable.ms_park), null, Modifier.size(hero * 0.62f), tint = c.onPrimary)
                         M3Text("❄\uFE0F", Modifier.align(Alignment.TopStart).newsPop(p, 0.15f, 0.55f), fontSize = 30.sp)
@@ -195,7 +194,7 @@ internal fun UnboxingNews(onOpen: () -> Unit, force: Boolean = false, onClose: (
                     }
                     Spacer(Modifier.height(20.dp))
                     Surface(Modifier.newsPop(p, 0.25f, 0.6f, rise = 30f), shape = CircleShape, color = c.primary, contentColor = c.onPrimary) {
-                        M3Text("НОВОЕ В ПРИЛОЖЕНИИ", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+                        M3Text(AppLang.tr("НОВОЕ В ПРИЛОЖЕНИИ"), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
                     }
                     Spacer(Modifier.height(14.dp))
                     M3Text(
@@ -204,8 +203,8 @@ internal fun UnboxingNews(onOpen: () -> Unit, force: Boolean = false, onClose: (
                     )
                     Spacer(Modifier.height(12.dp))
                     M3Text(
-                        "Итоги вашего музыкального года уже здесь: любимые артисты, треки и сколько минут вы провели с музыкой. " +
-                            "Загляните и встречайте Новый год под свой саундтрек! ✨",
+                        AppLang.tr("Итоги вашего музыкального года уже здесь: любимые артисты, треки и сколько минут вы провели с музыкой. " +
+                            "Загляните и встречайте Новый год под свой саундтрек! ✨"),
                         Modifier.fillMaxWidth().newsPop(p, 0.45f, 0.85f, rise = 40f, scale0 = 0.95f),
                         style = MaterialTheme.typography.bodyLarge, color = c.onPrimaryContainer.copy(alpha = 0.9f), textAlign = TextAlign.Center,
                     )
@@ -224,7 +223,7 @@ internal fun UnboxingNews(onOpen: () -> Unit, force: Boolean = false, onClose: (
                     enabled = closeVisible,
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).graphicsLayer { alpha = closeAlpha },
                 ) {
-                    Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть", tint = c.onPrimaryContainer)
+                    Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть"), tint = c.onPrimaryContainer)
                 }
             }
         }

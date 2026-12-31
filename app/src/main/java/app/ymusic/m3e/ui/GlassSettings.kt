@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,8 +56,12 @@ internal object GlassSettings {
     const val MAX_BLUR = 80
 
     // ---- Мини-плеер ----
-    var miniGlass by mutableStateOf(false)
+    var appleMini by mutableStateOf(true)
         private set
+    fun updateAppleMini(on: Boolean) { appleMini = on; ed { putBoolean("apple_mini", on) } }
+
+    private var savedMiniGlass by mutableStateOf(false)
+    val miniGlass: Boolean get() = savedMiniGlass && !StyleSettings.metro
     var miniBlurDp by mutableIntStateOf(24)
         private set
 
@@ -67,8 +70,8 @@ internal object GlassSettings {
         private set
 
     // ---- Фон полного плеера ----
-    var playerGlass by mutableStateOf(false)
-        private set
+    private var savedPlayerGlass by mutableStateOf(false)
+    val playerGlass: Boolean get() = savedPlayerGlass && !StyleSettings.metro
     var playerBlurDp by mutableIntStateOf(40)
         private set
     var playerAlpha by mutableFloatStateOf(0.60f)
@@ -87,8 +90,8 @@ internal object GlassSettings {
         private set
 
     /** Матовое стекло островка: капсула полупрозрачная, за ней размытый экран. */
-    var islandGlass by mutableStateOf(false)
-        private set
+    private var savedIslandGlass by mutableStateOf(false)
+    val islandGlass: Boolean get() = savedIslandGlass && !StyleSettings.metro
     var islandBlurDp by mutableIntStateOf(24)
         private set
     var islandAlpha by mutableFloatStateOf(0.55f)
@@ -97,23 +100,24 @@ internal object GlassSettings {
     fun init(context: Context) {
         val p = context.applicationContext.getSharedPreferences("glass", Context.MODE_PRIVATE)
         prefs = p
-        miniGlass = p.getBoolean("mini_glass", false)
+        savedMiniGlass = p.getBoolean("mini_glass", false)
+        appleMini = p.getBoolean("apple_mini", true)
         miniBlurDp = p.getInt("mini_blur", 24).coerceIn(1, MAX_BLUR)
         miniAlpha = p.getFloat("mini_alpha", 0.55f).coerceIn(0.1f, 1f)
-        playerGlass = p.getBoolean("player_glass", false)
+        savedPlayerGlass = p.getBoolean("player_glass", false)
         playerBlurDp = p.getInt("player_blur", 40).coerceIn(1, MAX_BLUR)
         playerAlpha = p.getFloat("player_alpha", 0.60f).coerceIn(0.1f, 1f)
         dockBlurDp = p.getInt("dock_blur_dp", 28).coerceIn(1, MAX_BLUR)
         dockTint = p.getFloat("dock_tint", -1f).let { if (it < 0f) -1f else it.coerceIn(0f, 1f) }
         dockCapsuleAlpha = p.getFloat("dock_capsule_alpha", 1f).coerceIn(0.2f, 1f)
-        islandGlass = p.getBoolean("island_glass", false)
+        savedIslandGlass = p.getBoolean("island_glass", false)
         islandBlurDp = p.getInt("island_blur", 24).coerceIn(1, MAX_BLUR)
         islandAlpha = p.getFloat("island_alpha", 0.55f).coerceIn(0.1f, 1f)
     }
 
     /** Нужно ли записывать экран в слой для размытия (мини-плеер или островок со стеклом). */
     val anyBackdropNeeded: Boolean
-        get() = !ThemeSettings.optimize && (miniGlass || (islandGlass && ThemeSettings.dockIsland))
+        get() = !ThemeSettings.optimize && (StyleSettings.liquid || miniGlass || (islandGlass && StyleSettings.island))
 
     fun dockTintAlpha(island: Boolean): Float = if (dockTint >= 0f) dockTint else if (island) 0.40f else 0.55f
 
@@ -122,14 +126,14 @@ internal object GlassSettings {
 
     private fun ed(block: SharedPreferences.Editor.() -> Unit) { prefs?.edit()?.apply(block)?.apply() }
 
-    fun updateMiniGlass(on: Boolean) { miniGlass = on; ed { putBoolean("mini_glass", on) } }
+    fun updateMiniGlass(on: Boolean) { savedMiniGlass = on; ed { putBoolean("mini_glass", on) } }
     fun updateMiniBlur(dp: Int) { miniBlurDp = dp.coerceIn(1, MAX_BLUR); ed { putInt("mini_blur", miniBlurDp) } }
     fun updateMiniAlpha(v: Float) { miniAlpha = v.coerceIn(0.1f, 1f); ed { putFloat("mini_alpha", miniAlpha) } }
-    fun updatePlayerGlass(on: Boolean) { playerGlass = on; ed { putBoolean("player_glass", on) } }
+    fun updatePlayerGlass(on: Boolean) { savedPlayerGlass = on; ed { putBoolean("player_glass", on) } }
     fun updatePlayerBlur(dp: Int) { playerBlurDp = dp.coerceIn(1, MAX_BLUR); ed { putInt("player_blur", playerBlurDp) } }
     fun updatePlayerAlpha(v: Float) { playerAlpha = v.coerceIn(0.1f, 1f); ed { putFloat("player_alpha", playerAlpha) } }
     fun updateDockBlurDp(dp: Int) { dockBlurDp = dp.coerceIn(1, MAX_BLUR); ed { putInt("dock_blur_dp", dockBlurDp) } }
-    fun updateIslandGlass(on: Boolean) { islandGlass = on; ed { putBoolean("island_glass", on) } }
+    fun updateIslandGlass(on: Boolean) { savedIslandGlass = on; ed { putBoolean("island_glass", on) } }
     fun updateIslandBlur(dp: Int) { islandBlurDp = dp.coerceIn(1, MAX_BLUR); ed { putInt("island_blur", islandBlurDp) } }
     fun updateIslandAlpha(v: Float) { islandAlpha = v.coerceIn(0.1f, 1f); ed { putFloat("island_alpha", islandAlpha) } }
     fun updateDockTint(v: Float) { dockTint = v.coerceIn(0f, 1f); ed { putFloat("dock_tint", dockTint) } }
@@ -143,16 +147,16 @@ internal object GlassSettings {
     }
 
     private fun init2(p: SharedPreferences) {
-        miniGlass = p.getBoolean("mini_glass", false)
+        savedMiniGlass = p.getBoolean("mini_glass", false)
         miniBlurDp = p.getInt("mini_blur", 24)
         miniAlpha = p.getFloat("mini_alpha", 0.55f)
-        playerGlass = p.getBoolean("player_glass", false)
+        savedPlayerGlass = p.getBoolean("player_glass", false)
         playerBlurDp = p.getInt("player_blur", 40)
         playerAlpha = p.getFloat("player_alpha", 0.60f)
         dockBlurDp = p.getInt("dock_blur_dp", 28)
         dockTint = p.getFloat("dock_tint", -1f)
         dockCapsuleAlpha = p.getFloat("dock_capsule_alpha", 1f)
-        islandGlass = p.getBoolean("island_glass", false)
+        savedIslandGlass = p.getBoolean("island_glass", false)
         islandBlurDp = p.getInt("island_blur", 24)
         islandAlpha = p.getFloat("island_alpha", 0.55f)
     }
@@ -164,13 +168,13 @@ internal object GlassSettings {
         o.put("glass_dock_blur", dockBlurDp)
         o.put("glass_dock_tint", dockTint.toDouble())
         o.put("glass_dock_capsule", dockCapsuleAlpha.toDouble())
-        o.put("glass_island_on", islandGlass)
+        o.put("glass_island_on", savedIslandGlass)
         o.put("glass_island_blur", islandBlurDp)
         o.put("glass_island_alpha", islandAlpha.toDouble())
-        o.put("glass_mini_on", miniGlass)
+        o.put("glass_mini_on", savedMiniGlass)
         o.put("glass_mini_blur", miniBlurDp)
         o.put("glass_mini_alpha", miniAlpha.toDouble())
-        o.put("glass_player_on", playerGlass)
+        o.put("glass_player_on", savedPlayerGlass)
         o.put("glass_player_blur", playerBlurDp)
         o.put("glass_player_alpha", playerAlpha.toDouble())
     }
@@ -217,7 +221,7 @@ internal fun Modifier.playerGlassBackdrop(enabled: Boolean, progress: () -> Floa
 
 /** Лёгкая «молочная» вуаль и светлая кромка поверх размытого приложения: стекло выглядит матовым, а не просто мутным. */
 internal fun Modifier.glassFrost(enabled: Boolean, shape: Shape): Modifier {
-    if (!enabled) return this
+    if (!enabled || StyleSettings.liquid) return this
     return this.drawBehind {
         val path = when (val out = shape.createOutline(size, layoutDirection, this)) {
             is Outline.Generic -> out.path
@@ -257,6 +261,8 @@ internal fun Modifier.glassBehind(
     origin: () -> Offset,
 ): Modifier {
     val b = source ?: GlassHost.backdrop
+    // Liquid Glass рисует своё стекло (с преломлением) вместо матового.
+    if (StyleSettings.liquid) return this.liquidBehind(enabled, shape, b, base, origin)
     val layer = rememberGraphicsLayer()
     val applied = remember { floatArrayOf(-1f) }
     val radiusPx = with(LocalDensity.current) { blurDp.coerceAtLeast(1).dp.toPx() }

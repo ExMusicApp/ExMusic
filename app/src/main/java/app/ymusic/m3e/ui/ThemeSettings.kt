@@ -25,6 +25,7 @@ enum class FontMode(val title: String) {
     System("Системный"),
     GoogleSans("Google Sans"),
     File("Из файла"),
+    Inter("Inter (как в Apple Music)"),
 }
 
 /**
@@ -40,6 +41,14 @@ enum class SeekBarStyle(val title: String, val wavy: Boolean, val circular: Bool
     FlatXLarge("Линейная, очень толстая (16 dp)", wavy = false, circular = false, thickness = 16),
     CircleFlat("Круговая", wavy = false, circular = true, thickness = 6),
     CircleWavy("Круговая волнистая", wavy = true, circular = true, thickness = 6),
+}
+
+/** Неволнистый вариант того же вида полосы (для Glass). */
+private fun SeekBarStyle.flattened(): SeekBarStyle = when (this) {
+    SeekBarStyle.Wavy -> SeekBarStyle.Flat
+    SeekBarStyle.WavyBold -> SeekBarStyle.FlatMedium
+    SeekBarStyle.CircleWavy -> SeekBarStyle.CircleFlat
+    else -> this
 }
 
 /** Акцентные цвета на выбор (ARGB). */
@@ -89,13 +98,27 @@ object ThemeSettings {
     var customColors by mutableStateOf<List<Int>>(emptyList())
         private set
 
-    /** Выбранный режим шрифта. */
-    var fontMode by mutableStateOf(FontMode.GoogleSans)
+    /** User-defined theme buttons exported in .extheme. */
+    var customButtons by mutableStateOf<List<ExthemeButton>>(emptyList())
         private set
 
-    /** Вид полосы перемотки в плеере. */
-    var seekStyle by mutableStateOf(SeekBarStyle.Wavy)
+    /** Optional user image used as a background in every theme. */
+    var backgroundPath by mutableStateOf<String?>(null)
         private set
+
+    /** Выбранный режим шрифта. */
+    private var savedFontMode by mutableStateOf<FontMode?>(null)
+    /** Пока шрифт не выбран вручную: в Glass — Inter, в остальных стилях — Google Sans. */
+    val fontMode: FontMode get() = savedFontMode ?: if (StyleSettings.liquid) FontMode.Inter else FontMode.GoogleSans
+
+    /** Вид полосы перемотки в плеере. */
+    private var savedSeekStyle by mutableStateOf(SeekBarStyle.Wavy)
+    val seekStyle: SeekBarStyle get() = when {
+        // Glass рисует свою капсулу: разница есть только между линейной и круговой.
+        StyleSettings.liquid -> if (savedSeekStyle.circular) SeekBarStyle.CircleFlat else SeekBarStyle.Flat
+        StyleSettings.flat -> savedSeekStyle.flattened()
+        else -> savedSeekStyle
+    }
 
     /** AMOLED: в тёмной теме (своей или системной) фон и поверхности становятся чисто чёрными. */
     var amoled by mutableStateOf(false)
@@ -146,12 +169,12 @@ object ThemeSettings {
         private set
 
     /** Форма карточек, обложек, кнопок и панелей (как «Форма значков» в AOSP). */
-    var iconShape by mutableStateOf(IconShape.Default)
-        private set
+    private var savedIconShape by mutableStateOf(IconShape.Default)
+    val iconShape: IconShape get() = if (StyleSettings.metro) IconShape.Square else if (StyleSettings.liquid) IconShape.Default else savedIconShape
 
     /** Форма аватарок исполнителей. */
-    var avatarShape by mutableStateOf(AvatarShape.Cookie12)
-        private set
+    private var savedAvatarShape by mutableStateOf(AvatarShape.Cookie12)
+    val avatarShape: AvatarShape get() = if (StyleSettings.flat) AvatarShape.Circle else savedAvatarShape
 
     /** Показывать клавиатуру автоматически при входе во вкладку «Поиск». По умолчанию выключено. */
     var searchAutoKeyboard by mutableStateOf(false)
@@ -216,14 +239,15 @@ object ThemeSettings {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
+        ThemeStyle.init(app)
         val p = app.getSharedPreferences("theme", Context.MODE_PRIVATE)
         prefs = p
         mode = ThemeMode.entries.firstOrNull { it.name == p.getString("mode", null) } ?: ThemeMode.System
         accent = if (p.contains("accent")) p.getInt("accent", 0) else null
         slotColors = AccentSlot.entries.mapNotNull { s -> if (p.contains("slot_" + s.key)) s to p.getInt("slot_" + s.key, 0) else null }.toMap()
         customColors = p.getString("custom_colors", null)?.split(',')?.mapNotNull { it.trim().toLongOrNull()?.toInt() }.orEmpty()
-        fontMode = FontMode.entries.firstOrNull { it.name == p.getString("font_mode", null) } ?: FontMode.GoogleSans
-        seekStyle = SeekBarStyle.entries.firstOrNull { it.name == p.getString("seek_style", null) } ?: SeekBarStyle.Wavy
+        savedFontMode = FontMode.entries.firstOrNull { it.name == p.getString("font_mode", null) }
+        savedSeekStyle = SeekBarStyle.entries.firstOrNull { it.name == p.getString("seek_style", null) } ?: SeekBarStyle.Wavy
         amoled = p.getBoolean("amoled", false)
         uiScale = p.getFloat("ui_scale", 1f).coerceIn(MIN_UI_SCALE, MAX_UI_SCALE)
         dockIsland = p.getBoolean("dock_island", true)
@@ -236,8 +260,8 @@ object ThemeSettings {
         glowWave = p.getBoolean("glow_wave", true)
         glowPlaylists = p.getBoolean("glow_playlists", true)
         waveTilt = p.getBoolean("wave_tilt", true)
-        iconShape = IconShape.entries.firstOrNull { it.name == p.getString("icon_shape", null) } ?: IconShape.Default
-        avatarShape = AvatarShape.entries.firstOrNull { it.name == p.getString("avatar_shape", null) } ?: AvatarShape.Cookie12
+        savedIconShape = IconShape.entries.firstOrNull { it.name == p.getString("icon_shape", null) } ?: IconShape.Default
+        savedAvatarShape = AvatarShape.entries.firstOrNull { it.name == p.getString("avatar_shape", null) } ?: AvatarShape.Cookie12
         searchAutoKeyboard = p.getBoolean("search_auto_keyboard", false)
         animSpeed = p.getFloat("anim_speed", 1f).coerceIn(MIN_ANIM_SPEED, MAX_ANIM_SPEED)
         optimize = p.getBoolean("optimize", false)
@@ -251,6 +275,8 @@ object ThemeSettings {
         animPageSwap = p.getBoolean("anim_page_swap", true)
         animRecognition = p.getBoolean("anim_recognition", true)
         customFontName = p.getString("font_name", null)
+        customButtons = ExthemeButton.decodeList(p.getString("custom_buttons", ""))
+        backgroundPath = p.getString("background_path", null)?.takeIf { File(it).isFile }
         customFont = loadCustomFont(app)
         if (customFont == null) customFontName = null
     }
@@ -282,6 +308,31 @@ object ThemeSettings {
         prefs?.edit()?.putString("custom_colors", customColors.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })?.apply()
     }
 
+    fun applyCustomButtons(buttons: List<ExthemeButton>) {
+        customButtons = buttons.take(24)
+        prefs?.edit()?.putString("custom_buttons", ExthemeButton.encodeList(customButtons))?.apply()
+    }
+    fun applyBackgroundPath(path: String?) {
+        backgroundPath = path
+        prefs?.edit()?.apply { if (path == null) remove("background_path") else putString("background_path", path) }?.apply()
+    }
+
+    fun importBackground(uri: Uri): Boolean {
+        val ctx = appContext ?: return false
+        return runCatching {
+            val old = backgroundPath
+            val target = File(ctx.filesDir, "extheme_background_${System.nanoTime()}")
+            ctx.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { output -> input.copyTo(output) } } ?: return false
+            applyBackgroundPath(target.absolutePath)
+            old?.let { File(it).delete() }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun clearBackground() {
+        backgroundPath?.let { runCatching { File(it).delete() } }
+        applyBackgroundPath(null)
+    }
     fun removeCustomColor(argb: Int) {
         customColors = customColors.filter { it != argb }
         prefs?.edit()?.putString("custom_colors", customColors.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })?.apply()
@@ -374,12 +425,14 @@ object ThemeSettings {
     }
 
     fun updateIconShape(sh: IconShape) {
-        iconShape = sh
+        if (StyleSettings.flat) return
+        savedIconShape = sh
         prefs?.edit()?.putString("icon_shape", sh.name)?.apply()
     }
 
     fun updateAvatarShape(sh: AvatarShape) {
-        avatarShape = sh
+        if (StyleSettings.flat) return
+        savedAvatarShape = sh
         prefs?.edit()?.putString("avatar_shape", sh.name)?.apply()
     }
 
@@ -424,12 +477,13 @@ object ThemeSettings {
     }
 
     fun updateSeekStyle(st: SeekBarStyle) {
-        seekStyle = st
+        if (StyleSettings.flat && st.wavy) return
+        savedSeekStyle = st
         prefs?.edit()?.putString("seek_style", st.name)?.apply()
     }
 
     fun updateFontMode(m: FontMode) {
-        fontMode = m
+        savedFontMode = m
         prefs?.edit()?.putString("font_mode", m.name)?.apply()
     }
 
@@ -506,6 +560,15 @@ object ThemeSettings {
 /** Настройки плеера: перемотка и громкость в мини-плеере (по умолчанию обе выключены). */
 object PlayerSettings {
     private var prefs: SharedPreferences? = null
+
+    /** Обложка: 1 — приближенная (на весь экран), 2 — в рамке. */
+    var coverStyle by mutableStateOf(1)
+        private set
+
+    fun updateCoverStyle(v: Int) {
+        coverStyle = v
+        prefs?.edit()?.putInt("cover_style", v)?.apply()
+    }
 
     var miniSeek by mutableStateOf(false)
         private set
@@ -651,6 +714,7 @@ object PlayerSettings {
         miniSeek = p.getBoolean("mini_seek", false)
         miniVolume = p.getBoolean("mini_volume", false)
         miniCoverColor = p.getBoolean("mini_cover_color", true)
+        coverStyle = if (p.getInt("cover_style", 1) == 2) 2 else 1
         highQuality = p.getBoolean("high_quality", true)
         preload = p.getBoolean("preload_next", true)
         lyricsBlur = p.getBoolean("lyrics_blur", true)

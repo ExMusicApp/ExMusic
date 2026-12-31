@@ -103,10 +103,10 @@ internal fun ShareQrSheet(req: ShareRequest, onDismiss: () -> Unit) {
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { QrShare.copyLink(ctx, req.link); AppToast.success("Ссылка скопирована") }) {
-                            Icon(painterResource(R.drawable.ms_content_copy), "Скопировать ссылку")
+                            Icon(painterResource(R.drawable.ms_content_copy), AppLang.tr("Скопировать ссылку"))
                         }
                         IconButton(onClick = { ShareLinks.shareText(ctx, req.title, req.text) }) {
-                            Icon(painterResource(R.drawable.ms_share), "Отправить ссылку")
+                            Icon(painterResource(R.drawable.ms_share), AppLang.tr("Отправить ссылку"))
                         }
                     }
                 },

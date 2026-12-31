@@ -1,5 +1,7 @@
 package app.ymusic.m3e.ui
 
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
@@ -175,10 +177,17 @@ fun M3SeekBar(
     val change by rememberUpdatedState(onValueChange)
     val finish by rememberUpdatedState(onValueChangeFinished)
     val hapticOn by rememberUpdatedState(haptic)
+    var pressed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val barHeight by androidx.compose.animation.core.animateDpAsState(if (pressed) 13.dp else 7.dp, label = "appleBar")
     Box(
         modifier
             .fillMaxWidth()
             .heightIn(min = minTouchHeight)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) pressed = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { off ->
                     if (hapticOn) Haptics.click()
@@ -210,7 +219,14 @@ fun M3SeekBar(
             },
         contentAlignment = Alignment.Center,
     ) {
-        M3LinearBar(value, wavy = wavy, thickness = thickness, amplitude = amplitude, handle = true)
+        if (StyleSettings.liquid) {
+            val c = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(barHeight)) {
+                val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+                drawRoundRect(c.copy(alpha = 0.25f), cornerRadius = r)
+                clipRect(right = size.width * value.coerceIn(0f, 1f)) { drawRoundRect(c.copy(alpha = if (pressed) 1f else 0.7f), cornerRadius = r) }
+            }
+        } else M3LinearBar(value, wavy = wavy, thickness = thickness, amplitude = amplitude, handle = true)
     }
 }
 

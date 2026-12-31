@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_glass_bg">#FFF2F2F5</color>
+    <color name="widget_glass_text">#FF111113</color>
+    <color name="widget_glass_text_secondary">#FF66666C</color>
+    <color name="widget_glass_accent">#FFE8455F</color>
+    <color name="widget_glass_on_accent">#FFFFFFFF</color>
+    <color name="widget_glass_btn_bg">#FFE5E5EA</color>
+    <color name="widget_metro_accent">#FF0078D7</color>
+</resources>

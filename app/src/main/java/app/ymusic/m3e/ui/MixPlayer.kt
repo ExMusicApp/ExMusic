@@ -35,10 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,8 +70,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -333,7 +329,7 @@ private fun MixPlayerHeader(onDismiss: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             Surface(
-                shape = MaterialShapes.Cookie9Sided.toShape(), color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialShapes.Cookie9Sided.adaptiveShape(), color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.size(40.dp),
             ) {}
             Icon(
@@ -348,7 +344,7 @@ private fun MixPlayerHeader(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть") }
+        IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) }
     }
 }
 
@@ -504,7 +500,7 @@ private fun MixPointSheet(vm: AppViewModel, track: Track, isOut: Boolean, fadeSe
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть") }
+                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) }
             }
             if (dur <= 0) {
                 Text(
@@ -645,7 +641,7 @@ private fun MixNowPlaying(vm: AppViewModel, cur: Track?, playing: Boolean, durat
             SeekTimes(seek, durationMs)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = { vm.previous() }, modifier = Modifier.size(52.dp)) {
-                    Icon(painterResource(R.drawable.ms_skip_previous), contentDescription = "Предыдущий трек")
+                    Icon(painterResource(R.drawable.ms_skip_previous), contentDescription = AppLang.tr("Предыдущий трек"))
                 }
                 Spacer(Modifier.width(16.dp))
                 // Кнопка «пружинит» формой: на паузе круглая, во время игры — «квадрат» с мягкими углами.
@@ -659,12 +655,12 @@ private fun MixNowPlaying(vm: AppViewModel, cur: Track?, playing: Boolean, durat
                 ) {
                     Icon(
                         painterResource(if (playing) R.drawable.ms_pause else R.drawable.ms_play_arrow),
-                        contentDescription = if (playing) "Пауза" else "Играть", modifier = Modifier.size(34.dp),
+                        contentDescription = if (playing) AppLang.tr("Пауза") else AppLang.tr("Играть"), modifier = Modifier.size(34.dp),
                     )
                 }
                 Spacer(Modifier.width(16.dp))
                 FilledTonalIconButton(onClick = { vm.next() }, modifier = Modifier.size(52.dp)) {
-                    Icon(painterResource(R.drawable.ms_skip_next), contentDescription = "Следующий трек")
+                    Icon(painterResource(R.drawable.ms_skip_next), contentDescription = AppLang.tr("Следующий трек"))
                 }
             }
         }
@@ -698,7 +694,7 @@ private fun MixNextPicker(
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
             Row(Modifier.padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = "Закрыть") }
+                IconButton(onClick = onDismiss) { Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Закрыть")) }
             }
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
@@ -706,7 +702,7 @@ private fun MixNextPicker(
                 leadingIcon = { Icon(painterResource(R.drawable.ms_search), null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
-                        Icon(painterResource(R.drawable.ms_close), contentDescription = "Очистить")
+                        Icon(painterResource(R.drawable.ms_close), contentDescription = AppLang.tr("Очистить"))
                     }
                 },
                 singleLine = true, shape = rounded(32),

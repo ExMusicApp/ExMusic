@@ -1,5 +1,6 @@
 package app.ymusic.m3e.data
 
+import app.ymusic.m3e.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -15,7 +16,7 @@ import java.util.concurrent.TimeUnit
  */
 enum class VkClient(val id: String, val clientId: String, val secret: String, val userAgent: String) {
     OFFICIAL(
-        "official", "2274003", "hHbZxrka2uZ6jB1inYsH",
+        "official", "2274003", BuildConfig.VK_CLIENT_SECRET,
         "VKAndroidApp/5.52-4543 (Android 5.1.1; SDK 22; x86_64; unknown Android SDK built for x86_64; en; 320x240)",
     ),
 

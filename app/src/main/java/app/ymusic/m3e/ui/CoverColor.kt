@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -137,4 +138,29 @@ private fun hslToColor(h: Float, s: Float, l: Float, a: Float): Color {
     }
     val m = l - c / 2f
     return Color((r1 + m).coerceIn(0f, 1f), (g1 + m).coerceIn(0f, 1f), (b1 + m).coerceIn(0f, 1f), a)
+}
+
+/** Обложка почти вся белая (не меньше 90% пикселей) — тогда в плеере нужен чёрный текст. */
+@Composable
+internal fun rememberCoverIsWhite(url: String?): Boolean {
+    val ctx = LocalContext.current
+    return key(url) {
+        val white by produceState(false, url) {
+            if (url == null) return@produceState
+            value = withContext(Dispatchers.Default) {
+                runCatching {
+                    val app = ctx.applicationContext
+                    val req = ImageRequest.Builder(app).data(url).size(64, 64).allowHardware(false).build()
+                    val res = SingletonImageLoader.get(app).execute(req) as? SuccessResult ?: return@runCatching false
+                    val bmp = res.image.toBitmap()
+                    val px = IntArray(bmp.width * bmp.height)
+                    bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                    px.count { p ->
+                        android.graphics.Color.red(p) > 220 && android.graphics.Color.green(p) > 220 && android.graphics.Color.blue(p) > 220
+                    } >= px.size * 0.9f
+                }.getOrDefault(false)
+            }
+        }
+        white
+    }
 }

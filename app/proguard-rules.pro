@@ -10,3 +10,6 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Мост, через который скрытый WebView отдаёт токен Spotify
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
