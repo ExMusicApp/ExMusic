@@ -2,7 +2,13 @@
 
 Неофициальный музыкальный клиент для Android: Яндекс Музыка, VK Музыка, SoundCloud и Spotify в одном приложении. Kotlin, Jetpack Compose, Material 3 Expressive.
 
-**Версия 1.4.0B** (бета) · Android 8.0+ (API 26) · [Релизы](https://github.com/exmusicapp/exmusic/releases) · [Telegram](https://t.me/ExMusicApp) · [Сайт](https://exmusicapp.github.io)
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white)
+![Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
+![Version](https://img.shields.io/badge/версия-1.4.0B-orange)
+
+[Релизы](https://github.com/exmusicapp/exmusic/releases) · [Telegram](https://t.me/ExMusicApp) · [Сайт](https://exmusicapp.github.io)
+
 
 > Проект не связан с Яндексом, VK, SoundCloud и Spotify и не одобрен ими. Приложение использует в том числе недокументированные API: они могут измениться, а их использование может нарушать условия сервисов. Используйте на свой риск.
 
