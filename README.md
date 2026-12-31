@@ -10,7 +10,7 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/версия-1.3.5B-orange)
+![Version](https://img.shields.io/badge/версия-1.4.0B-orange)
 
 [Возможности](#возможности) · [Сервисы](#поддерживаемые-сервисы) · [Сборка](#сборка) · [Плагины](#плагины) · [Структура](#структура-проекта) · [Важно знать](#важно-знать)
 
